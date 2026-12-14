@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import shutil
+import subprocess
 import threading
 import json
 import time
@@ -22,8 +24,9 @@ from .guard import Guard
 from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
 from .missions import Missions
+from .proc import clean_env
 from .recorder_ctl import RecorderControl
-from .sessions import list_sessions, session_path
+from .sessions import describe, list_sessions, session_path
 from .slam import Slam
 from .system import System
 from .vehicle import Vehicle
@@ -332,6 +335,39 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         for s in out:
             s["report"] = (reports / f"{s['name']}.json").exists()
         return out
+
+    @app.post("/api/sessions/{name}/delete")
+    def session_delete(name: str, request: Request, body: dict = Body(default={})):
+        """Delete a session folder for good (the page asks first). Refused while it is in use."""
+        try:
+            p = session_path(cfg, name)
+        except FileNotFoundError:
+            raise HTTPException(404, f"no session {name}") from None
+        d = describe(p)
+        rec = console.recorder.status()
+        in_use = [k for k, st in rec["kinds"].items() if st["running"] and st.get("session")
+                  and Path(st["session"]).resolve() == p]
+        if d["recording"] or in_use:
+            fail(RuntimeError(f"{name} is being recorded: stop the recording first"), 409)
+        cur = console.slam.status()["current"]
+        if cur and cur.get("session") == name and cur.get("state") == "running":
+            fail(RuntimeError(f"AeroSLAM is working on {name}: cancel it first"), 409)
+        if body.get("expect_bytes") is not None and d["bytes"] != body.get("expect_bytes"):
+            fail(RuntimeError(f"{name} changed since the page listed it: refresh and try again"), 409)
+        shutil.rmtree(p)
+        (console.missions.reports / f"{name}.json").unlink(missing_ok=True)
+        threading.Thread(target=reindex, daemon=True).start()
+        console.events.add("sessions", f"session {name} deleted by {who(request)} "
+                                       f"({d['bytes'] / 1e6:.0f} MB)", "warning")
+        return {"deleted": name, "bytes": d["bytes"]}
+
+    def reindex():
+        """flight_recorder's own session index (its format, its tool)."""
+        try:
+            subprocess.run([str(cfg.workspace / "flight_recorder" / ".venv" / "bin" / "flight-recorder"), "index",
+                            "--dir", str(cfg.flight_data)], capture_output=True, timeout=300, env=clean_env())
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     @app.post("/api/slam/{kind}")
     def slam_submit(kind: str, request: Request, body: dict = Body(...)):

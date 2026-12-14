@@ -127,3 +127,24 @@ def test_security_headers(client):
         csp = h["content-security-policy"]
         assert "script-src 'self';" in csp and "frame-ancestors 'none'" in csp and "unsafe-inline" not in csp, path
     assert "server" not in c.get("/").headers or "uvicorn" not in c.get("/").headers.get("server", "")
+
+
+def test_delete_session(client, cfg):
+    c, console = client
+    root = cfg.flight_data / "sessions"
+    keep, gone = root / "2026-12-14_100000", root / "2026-12-14_110000"
+    for p in (keep, gone):
+        p.mkdir(parents=True)
+        (p / "mavlink_log_1.bin").write_bytes(b"x" * 1000)
+    (console.missions.reports / "2026-12-14_110000.json").write_text("{}")
+    (keep / ".recording-camera.lock").write_text("")                  # being recorded
+    r = c.post("/api/sessions/2026-12-14_100000/delete", json={})
+    assert r.status_code == 409 and keep.exists()
+    r = c.post("/api/sessions/2026-12-14_110000/delete", json={"expect_bytes": 5})   # page saw another size
+    assert r.status_code == 409 and gone.exists()
+    r = c.post("/api/sessions/2026-12-14_110000/delete", json={"expect_bytes": 1000})
+    assert r.status_code == 200 and not gone.exists() and keep.exists()
+    assert not (console.missions.reports / "2026-12-14_110000.json").exists()
+    assert c.post("/api/sessions/..%2Fsessions/delete", json={}).status_code == 404
+    assert c.post("/api/sessions/2026-12-14_110000/delete", json={}).status_code == 404
+    assert any("deleted by" in e["text"] for e in console.events.since(0))

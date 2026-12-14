@@ -27,10 +27,14 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   `~/Flight_Data/console/guard/rules.yaml` (first copied from vsa_guard's reviewed
   `config/rules.yaml`, which stays as it is); every earlier version is in `history/`, and
   `changes.jsonl` says who changed what, when and why. Each guard start logs the rules version.
-- **Camera:** colour, depth or infrared preview from the recorder's own ROS 2 topics; a preview
-  camera when nothing records.
+- **Camera & sensors:** colour, depth or infrared from the recorder's own ROS 2 topics, or the
+  **Preview** camera when nothing records (preview only, nothing saved); beside it the depth camera,
+  stream rates, IMU rate, GPS, range finder and estimator.
 - **Map:** the flight's track, the staged mission and its simulated track, in local metres (no map
   tiles, works offline).
+- **Sessions:** the latest few (more on request), each with AeroSLAM, map upload, flight report and
+  **Delete** (asks first; refused while it is recorded or processed; removes its flight report and
+  updates flight_recorder's index).
 - **AeroSLAM:** processes finished sessions on the drone (and uploads them to the map service),
   with progress and a link to the 3D viewer.
 - **Missions:** simulator runs → staged mission → QGroundControl `.plan`; after the flight a
@@ -42,8 +46,10 @@ When the link gets worse the console sends less: video first, then the rate of t
 essential telemetry once a second (ADR 0001 §4). Nothing on the drone depends on the page: when
 the link drops, recording and guarding continue, and the page catches up when it reconnects.
 
-**Never sends to the flight controller.** Uploading the staged mission to PX4 and letting the
+**Never sends to the flight controller.** Arming, uploading the staged mission to PX4 and letting the
 guard take control are not in the console; each needs a decision record, SITL tests and sign-off.
+Arming is proposed in [ADR 0002](docs/decisions/0002-arming-from-the-console.md) (two-step
+confirmation, server-side checks, one controller at a time), awaiting sign-off.
 
 ## Use
 

@@ -136,7 +136,14 @@ document.addEventListener('click', async (e) => {
   if (b.dataset.stream !== undefined) setStreams(b.dataset.stream ? [b.dataset.stream] : []);
 });
 $('r-auto').onchange = (e) => cmd('recorder/auto', { enabled: e.target.checked });
-$('c-preview').onchange = (e) => cmd('camera/preview', { on: e.target.checked });
+$('c-preview').onclick = async (e) => {
+  const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  const st = await cmd('camera/preview', { on }); if (S.status) S.status.camera = st; setPreview(st.preview_on); renderSoon('status');
+};
+function setPreview(on) {
+  const b = $('c-preview'); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.innerHTML = on ? '&#9632; Preview on' : '&#9654; Preview';
+}
 $('pin').onchange = (e) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pin', level: e.target.value || null })); };
 
 function setStreams(list) {
@@ -162,6 +169,7 @@ function setVal(id, text, cls = '') { const el = $(id); el.textContent = text; e
 function badge(id, text, cls) { const el = $(id); el.textContent = text; el.className = `status-badge ${cls}`; }
 
 function renderTick() {
+  renderSensors();
   const v = S.v;
   const ok = v.link_ok;
   badge('b-fc', ok ? `${v.mode || '?'} · ${v.armed ? 'ARMED' : 'disarmed'}` : 'NO FC', !ok ? 'offline' : v.armed ? 'armed' : 'running');
@@ -195,10 +203,24 @@ function renderTick() {
   if (!S.streams.length) over = 'Camera off';
   else if (S.level === 'telemetry' || S.level === 'critical') over = `Video paused: the link is at "${S.level}", telemetry first.`;
   else if (!cam || !cam.bridge) over = 'Camera bridge not running (ROS 2)';
-  else if (!cam.live) over = cam.preview_on ? 'Waiting for the camera …' : 'No camera stream. Start a recording, or tick "preview camera".';
+  else if (!cam.live) over = cam.preview_on ? 'Waiting for the camera …' : 'No camera stream. Press Preview to look, or start a recording.';
   else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
   $('cam-over').textContent = over; $('cam-over').hidden = !over;
   $('cam-hz').textContent = cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
+}
+
+function renderSensors() {
+  const cam = S.status && S.status.camera, v = S.v || {}, r = S.rates || {};
+  const hz = (k) => (r[k] ? `${r[k]} Hz` : null);
+  if (!cam) setVal('x-cam', 'not used (--no-camera)');
+  else setVal('x-cam', cam.live ? `${cam.source === 'preview' ? 'preview' : 'recording'}${cam.res && cam.res.depth ? ` · ${cam.res.depth}` : ''}`
+    : cam.bridge ? 'idle' : 'bridge down', cam.live ? 'good' : '');
+  setVal('x-camhz', cam && cam.live ? ['color', 'depth', 'infra1'].map((k) => `${Math.round((cam.hz || {})[k] || 0)}`).join(' / ') + ' Hz' : '--');
+  $('x-camhz').title = 'colour / depth / infrared frames per second';
+  setVal('x-imu', hz('HIGHRES_IMU') || hz('SCALED_IMU') || (Object.keys(r).length ? 'no IMU messages' : '--'), r.HIGHRES_IMU >= 40 ? 'good' : '');
+  setVal('x-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats${v.eph ? ` · ${fmt(v.eph, 1)} m` : ''}`, v.gps_fix >= 3 ? 'good' : '');
+  setVal('x-range', v.range !== undefined && v.range !== null ? fmt(v.range, 2, ' m') : (r.DISTANCE_SENSOR ? 'no downward sensor' : 'none reporting'));
+  setVal('x-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude only') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
 }
 
 function renderStatus() {
@@ -236,12 +258,14 @@ function renderStatus() {
       : `Enforcement: ${g.enforcement}`;
   }
   const cam = st.camera;
-  if (cam) $('c-preview').checked = cam.preview_on;
+  if (cam) setPreview(cam.preview_on);
+  renderSensors();
   renderSlam(st.slam);
   renderStaged(st.mission);
 }
 
 function renderSystem() {
+  renderSensors();
   const s = S.system; if (!s || s.cpu_pct === undefined) return;
   setVal('s-cpu', fmt(s.cpu_pct, 0, '%'), s.cpu_pct > 85 ? 'warnv' : '');
   setVal('s-gpu', fmt(s.gpu_pct, 0, '%'));
@@ -370,11 +394,13 @@ function renderSlam(sl) {
 
 // ------------------------------------------------------------------ sessions and flight reports
 let sesTimer = null;
+let sesLimit = 3;
 async function loadSessions() {
   clearTimeout(sesTimer);
   if (S.level === 'critical') { sesTimer = setTimeout(loadSessions, 30000); return; }
   try {
-    const list = await get('sessions?limit=12');
+    const list = await get(`sessions?limit=${sesLimit + 1}`);
+    $('ses-more').hidden = list.length <= sesLimit; list.length = Math.min(list.length, sesLimit);
     $('ses-list').innerHTML = list.length ? list.map((s) => `
       <div class="item"><div class="row spread"><span class="t">${esc(s.name)}</span><span class="dim">${bytes(s.bytes)}${s.recording.length ? ' · <b class="error">recording</b>' : ''}</span></div>
       <span class="dim">${s.camera.length || s.mavlink.length ? `${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}`
@@ -384,15 +410,25 @@ async function loadSessions() {
         <button class="btn btn-sm" type="button" data-ses="upload" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Upload map</button>
         <button class="btn btn-sm" type="button" data-ses="compare" data-name="${esc(s.name)}" ${s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Flight report</button>
         ${s.report ? `<button class="btn btn-sm linkish" type="button" data-ses="report" data-name="${esc(s.name)}">open report</button>` : ''}
+        <button class="btn btn-sm danger" type="button" data-ses="delete" data-name="${esc(s.name)}" data-bytes="${esc(s.bytes)}" ${s.recording.length ? 'disabled title="being recorded"' : 'title="Delete this session from the drone"'}>Delete</button>
       </div></div>`).join('') : '<span class="dim">No sessions yet.</span>';
   } catch (e) { /* shown as an event */ }
   sesTimer = setTimeout(loadSessions, S.level === 'full' ? 15000 : 30000);
 }
 $('ses-refresh').onclick = loadSessions;
+$('ses-more').onclick = () => { sesLimit += 8; loadSessions(); };
 document.addEventListener('click', (e) => { const x = e.target.closest('[data-close-item]'); if (x) x.closest('.item').remove(); });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-ses]'); if (!b) return;
   const name = b.dataset.name, act = b.dataset.ses;
+  if (act === 'delete') {
+    const size = bytes(Number(b.dataset.bytes) || 0);
+    if (!confirm(`Delete session ${name} (${size}) from the drone?\n\nIts camera and MAVLink recordings and its flight report are removed for good. This cannot be undone.`)) return;
+    b.disabled = true;
+    try { await cmd(`sessions/${encodeURIComponent(name)}/delete`, { expect_bytes: Number(b.dataset.bytes) }); toast(`Session ${name} deleted (${size}).`); }
+    catch (err) { b.disabled = false; } finally { loadSessions(); }
+    return;
+  }
   if (act === 'process' || act === 'upload') {
     const force = S.status.recorder && S.status.recorder.recording
       ? confirm('A recording is running. Run AeroSLAM anyway? It will compete with the recorder for CPU.') : false;

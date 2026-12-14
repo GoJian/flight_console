@@ -51,6 +51,11 @@
         <div class="telem-card"><label>Flight</label><span class="val num small" id="v-flight">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and speed, last 10 minutes"></canvas>
+      <div class="row mt">
+        <button class="btn btn-sm gated" type="button" disabled
+          title="Arming sends a command to PX4. Proposed in flight_console ADR 0002 (confirmation step, checks, SITL tests); not enabled until signed off.">Arm … (not enabled)</button>
+        <span class="note m0">Arm with the RC transmitter or QGroundControl.</span>
+      </div>
       <p class="note" id="v-unhealthy"></p>
     </section>
 
@@ -101,26 +106,9 @@
     </section>
   </div>
 
-  <!-- ============================================================ middle: map, camera, missions -->
+  <!-- ============================================================ middle: mission | map, then camera & sensors -->
   <div class="col-main">
-    <section class="panel" aria-labelledby="h-map">
-      <div class="panel-header-row"><h2 id="h-map">Map</h2><span class="badge" id="m-meta">local frame, north up</span></div>
-      <div class="mapwrap">
-        <canvas id="map" aria-label="Track since arming, planned mission and simulated track"></canvas>
-        <div class="legend"><span class="l-real">flown</span><span class="l-sim">simulated</span><span class="l-plan">plan</span></div>
-      </div>
-    </section>
-
-    <section class="panel" aria-labelledby="h-cam">
-      <div class="panel-header-row"><h2 id="h-cam">Camera</h2>
-        <div class="seg" role="group" aria-label="Stream">
-          <button type="button" data-stream="color">Colour</button><button type="button" data-stream="depth">Depth</button><button type="button" data-stream="infra1">IR</button><button type="button" data-stream="">Off</button>
-        </div>
-        <span class="badge"><label class="toggle"><input type="checkbox" id="c-preview"> preview camera when not recording</label></span>
-      </div>
-      <div class="camwrap"><img id="cam" alt="Camera preview" hidden><div class="over" id="cam-over">Camera off</div><span class="hz" id="cam-hz"></span></div>
-    </section>
-
+    <div class="duo">
     <section class="panel" aria-labelledby="h-mis">
       <div class="panel-header-row"><h2 id="h-mis">Mission</h2><span class="badge" id="mi-meta"></span></div>
       <div id="mi-staged" class="item"><span class="dim">No mission staged. Load a simulator run or a .plan below.</span></div>
@@ -136,6 +124,38 @@
         <div class="row mt"><input type="file" id="mi-file" accept=".plan,application/json"><span class="dim small">QGroundControl .plan</span></div>
         <div class="list mt" id="mi-list"></div>
       </details>
+    </section>
+
+    <section class="panel" aria-labelledby="h-map">
+      <div class="panel-header-row"><h2 id="h-map">Map</h2><span class="badge" id="m-meta">local frame, north up</span></div>
+      <div class="mapwrap">
+        <canvas id="map" aria-label="Track since arming, planned mission and simulated track"></canvas>
+        <div class="legend"><span class="l-real">flown</span><span class="l-sim">simulated</span><span class="l-plan">plan</span></div>
+      </div>
+    </section>
+    </div>
+
+    <section class="panel" aria-labelledby="h-cam">
+      <div class="panel-header-row"><h2 id="h-cam">Camera &amp; sensors</h2>
+        <div class="row">
+          <div class="seg" role="group" aria-label="Stream">
+            <button type="button" data-stream="color">Colour</button><button type="button" data-stream="depth">Depth</button><button type="button" data-stream="infra1">IR</button><button type="button" data-stream="">Off</button>
+          </div>
+          <button class="btn btn-preview" id="c-preview" type="button" aria-pressed="false"
+            title="Preview only, not recording: turns the camera on to look through it; nothing is saved. While a recording runs, the picture comes from the recorder instead.">&#9654; Preview</button>
+        </div>
+      </div>
+      <div class="camgrid">
+      <div class="camwrap"><img id="cam" alt="Camera preview" hidden><div class="over" id="cam-over">Camera off</div><span class="hz" id="cam-hz"></span></div>
+      <div class="telem-grid sensors" id="sensors">
+        <div class="telem-card"><label>Depth camera</label><span class="val small" id="x-cam">--</span></div>
+        <div class="telem-card"><label>Camera streams</label><span class="val num small" id="x-camhz">--</span></div>
+        <div class="telem-card"><label>IMU</label><span class="val num small" id="x-imu">--</span></div>
+        <div class="telem-card"><label>GPS</label><span class="val num small" id="x-gps">--</span></div>
+        <div class="telem-card"><label>Range finder</label><span class="val num small" id="x-range">--</span></div>
+        <div class="telem-card"><label>Estimator</label><span class="val small" id="x-ekf">--</span></div>
+      </div>
+      </div>
     </section>
   </div>
 
@@ -164,7 +184,8 @@
 
     <section class="panel" aria-labelledby="h-ses">
       <div class="panel-header-row"><h2 id="h-ses">Sessions</h2><button class="btn btn-sm" id="ses-refresh" type="button">Refresh</button></div>
-      <div class="list" id="ses-list"><span class="dim">Loading …</span></div>
+      <div class="list seslist" id="ses-list"><span class="dim">Loading …</span></div>
+      <div class="row mt"><button class="btn btn-sm linkish" id="ses-more" type="button" hidden>Show more</button></div>
       <div id="report" class="mt"></div>
     </section>
 
