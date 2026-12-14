@@ -16,8 +16,10 @@ import io
 import json
 import math
 import os
+import random
 import re
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -105,6 +107,84 @@ def sim_track(csv_bytes: bytes, max_points: int = 3000) -> list:
 # ---------------------------------------------------------------------------------------------
 # missions on disk
 # ---------------------------------------------------------------------------------------------
+# ---- generated missions -----------------------------------------------------------------------------
+# What the operator chooses; everything else follows. Ranges keep a generated mission flyable and
+# inside what the simulator's run API accepts (mission_simulator docs/API.md).
+GEN_PARAMS = {             # name: (default, min, max)
+    "waypoints": (4, 1, 20),
+    "radius_m": (40.0, 5.0, 500.0),       # no waypoint farther than this from take-off
+    "alt_m": (10.0, 2.0, 120.0),          # height above take-off
+    "alt_var_m": (0.0, 0.0, 50.0),        # each waypoint's height: alt_m ± this
+    "speed_mps": (4.0, 0.5, 15.0),
+    "hold_s": (0.0, 0.0, 60.0),           # wait at each waypoint
+}
+PATHS = ("loop", "random")                # loop: visited around take-off, the route never crosses itself
+SIM_TERMINAL = {"completed", "failed", "timeout", "cancelled"}
+
+
+def gen_params(p: dict | None) -> dict:
+    p = dict(p or {})
+    out = {}
+    for k, (d, lo, hi) in GEN_PARAMS.items():
+        v = p.get(k, d)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{k} must be a number") from None
+        if not (lo <= v <= hi):
+            raise ValueError(f"{k} must be from {lo:g} to {hi:g}")
+        out[k] = int(v) if k == "waypoints" else round(v, 2)
+    out["path"] = p.get("path", "loop")
+    if out["path"] not in PATHS:
+        raise ValueError(f"path must be one of {', '.join(PATHS)}")
+    seed = p.get("seed")
+    out["seed"] = int(seed) if seed not in (None, "") else random.randrange(1, 10 ** 6)
+    return out
+
+
+def random_mission(p: dict, lat0: float, lon0: float) -> dict:
+    """Waypoints around a take-off point. WP1 is the take-off and landing point (the simulator's
+    convention); the others lie within radius_m of it, at least a fifth of the radius apart and
+    from take-off, so legs are not degenerate. Same parameters and seed: same mission."""
+    rng = random.Random(p["seed"])
+    r, n = p["radius_m"], p["waypoints"]
+    gap = r / 5
+    pts: list = []
+    for _ in range(n * 400):
+        if len(pts) == n:
+            break
+        d = r * math.sqrt(rng.uniform(0.04, 1.0))        # even over the disc, not too near home
+        a = rng.uniform(0, 2 * math.pi)
+        q = (d * math.cos(a), d * math.sin(a))            # north, east
+        if all(math.dist(q, o) >= gap for o in pts) and math.hypot(*q) >= gap:
+            pts.append(q)
+    if len(pts) < n:
+        raise ValueError(f"{n} waypoints do not fit {r:g} m apart enough: use a larger radius or fewer")
+    if p["path"] == "loop":
+        pts.sort(key=lambda q: math.atan2(q[1], q[0]) % (2 * math.pi))   # by bearing from take-off
+        k = min(range(n), key=lambda i: math.hypot(*pts[i]))           # start with the nearest
+        pts = pts[k:] + pts[:k]
+
+    def alt():
+        return round(max(2.0, p["alt_m"] + rng.uniform(-p["alt_var_m"], p["alt_var_m"])), 1)
+
+    def ll(nm, em):
+        return (round(lat0 + math.degrees(nm / EARTH_R), 7),
+                round(lon0 + math.degrees(em / (EARTH_R * math.cos(math.radians(lat0)))), 7))
+
+    wps = [{"lat": round(lat0, 7), "lon": round(lon0, 7), "alt": p["alt_m"]}]
+    for nm, em in pts:
+        la, lo = ll(nm, em)
+        w = {"lat": la, "lon": lo, "alt": alt()}
+        if p["hold_s"]:
+            w["holdTimeS"] = p["hold_s"]
+        wps.append(w)
+    heading = round(math.degrees(math.atan2(pts[0][1], pts[0][0])) % 360)  # face the first leg at take-off
+    return {"waypoints": wps, "cruiseSpeed": p["speed_mps"], "launchHeadingDeg": heading,
+            "route_ne": [(0.0, 0.0, p["alt_m"])] + [(round(a, 2), round(b, 2), w["alt"]) for (a, b), w in
+                                                    zip(pts, wps[1:])]}
+
+
 class Missions:
     def __init__(self, cfg, events):
         self.cfg, self.events = cfg, events
@@ -115,6 +195,11 @@ class Missions:
         m = cfg["missions"]
         self.sim = SimClient(m["sim_url"], m["sim_api_key_file"])
         self._staged_file = self.dir / "staged.txt"
+        self.default_home = m.get("home") or {}
+        self.sim_speed = float(m.get("sim_speed_factor", 4))
+        self._watch = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
     # ---- storage --------------------------------------------------------------------------
     def _path(self, mid: str) -> Path:
@@ -131,14 +216,35 @@ class Missions:
 
     def list(self) -> list:
         out = []
+        flown = self._flown()
         for p in sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
             try:
                 m = json.loads(p.read_text())
             except ValueError:
                 continue
-            out.append({k: m.get(k) for k in ("id", "name", "source", "created", "summary")}
-                       | {"waypoints": len(m.get("waypoints", []))})
+            out.append({k: m.get(k) for k in ("id", "name", "source", "created", "created_by", "summary", "sim",
+                                               "cruiseSpeed")}
+                       | {"waypoints": len(m.get("waypoints", [])), "flown": flown.get(m.get("id"), [])})
         return out
+
+    def _flown(self) -> dict:
+        """mission id -> sessions whose flight report used it."""
+        out: dict = {}
+        for p in self.reports.glob("*.json"):
+            try:
+                mid = (json.loads(p.read_text()).get("mission") or {}).get("id")
+            except (OSError, ValueError):
+                continue
+            if mid:
+                out.setdefault(mid, []).append(p.stem)
+        return out
+
+    def delete(self, mid: str, who: str = "") -> None:
+        m = self.get(mid)
+        if self.staged_id == mid:
+            self._staged_file.unlink(missing_ok=True)
+        self._path(mid).unlink()
+        self.events.add("missions", f"mission deleted: {m.get('name')}" + (f" (by {who})" if who else ""), "info")
 
     @property
     def staged_id(self) -> str | None:
@@ -160,6 +266,116 @@ class Missions:
             return self.get(mid) if mid else None
         except (OSError, ValueError):
             return None
+
+    # ---- generated missions: parameters -> waypoints -> simulator -> staged ---------------------
+    def last_home(self) -> dict | None:
+        for m in sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                h = (json.loads(m.read_text()).get("source") or {}).get("home")
+            except (OSError, ValueError):
+                continue
+            if h and "lat" in h:
+                return h
+        return None
+
+    def generate(self, params: dict, home: dict, who: str = "", simulate: bool = True) -> dict:
+        p = gen_params(params)
+        try:
+            lat0, lon0 = float(home["lat"]), float(home["lon"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("no take-off position: choose one (drone GPS, last used, or enter it)") from None
+        if not (-85 <= lat0 <= 85 and -180 <= lon0 <= 180):
+            raise ValueError("take-off position out of range")
+        body = random_mission(p, lat0, lon0)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        m = {"id": f"gen-{stamp}-{p['seed']}", "created": time.time(), "created_by": who,
+             "name": f"{p['waypoints']} waypoints · {p['radius_m']:g} m · {p['alt_m']:g} m up · {p['speed_mps']:g} m/s",
+             "source": {"kind": "generated", "params": p, "home": {"lat": lat0, "lon": lon0,
+                                                                     "from": str(home.get("from") or "entered")}},
+             **body, "summary": None, "sim_track": [], "sim": None}
+        self.save(m)
+        self.events.add("missions", f"mission generated: {m['name']} (seed {p['seed']})" + (f" (by {who})" if who else ""),
+                        "info")
+        self.stage(m["id"], who)
+        if simulate:
+            m = self.simulate(m["id"], who)
+        return m
+
+    def simulate(self, mid: str, who: str = "") -> dict:
+        """Fly the mission in the simulator; the watcher fills in its results when the run ends."""
+        m = self.get(mid)
+        spec = {"name": f"console: {m['name']}"[:80],
+                "metadata": {"source": "flight_console", "mission": mid},
+                "mission": {k: v for k, v in (("waypoints", m["waypoints"]), ("cruiseSpeed", m.get("cruiseSpeed")),
+                                              ("launchHeadingDeg", m.get("launchHeadingDeg")),
+                                              ("landingHeadingDeg", m.get("landingHeadingDeg"))) if v is not None},
+                "sim": {"speedFactor": self.sim_speed}}
+        if m.get("vehicle"):
+            spec["vehicle"] = m["vehicle"]
+        try:
+            out = self.sim.submit(spec)
+        except (PermissionError, ConnectionError, RuntimeError) as exc:
+            m["sim"] = {"status": "not sent", "error": str(exc), "t": time.time()}
+            self.save(m)
+            self.events.add("missions", f"simulator: {exc}", "warning")
+            return m
+        run = (out.get("runs") or [out])[0] if isinstance(out, dict) else out[0]
+        m["sim"] = {"run_id": run.get("id"), "status": run.get("status") or "queued", "submitted": time.time()}
+        self.save(m)
+        self.events.add("missions", f"simulating {m['name']}: run {run.get('id')}" + (f" (by {who})" if who else ""),
+                        "info")
+        self._watch.set()
+        return m
+
+    def start(self) -> None:
+        """Follow simulator runs that are still going (also those from before a restart)."""
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._watcher, name="sim-watch", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._watch.set()
+
+    def _watcher(self) -> None:
+        while not self._stop.is_set():
+            pending = 0
+            for p in list(self.dir.glob("*.json")):
+                try:
+                    m = json.loads(p.read_text())
+                except (OSError, ValueError):
+                    continue
+                s = m.get("sim") or {}
+                if not s.get("run_id") or s.get("status") in SIM_TERMINAL:
+                    continue
+                pending += 1
+                try:
+                    self._poll(m)
+                except (PermissionError, ConnectionError, RuntimeError):
+                    pass                                   # offline in the field: try again later
+            self._watch.wait(5.0 if pending else 60.0)
+            self._watch.clear()
+
+    def _poll(self, m: dict) -> None:
+        s = m["sim"]
+        run = self.sim.run(s["run_id"])
+        status = run.get("status")
+        if status == s.get("status") and status not in SIM_TERMINAL:
+            return
+        s["status"] = status
+        if status == "completed":
+            m["summary"] = run.get("summary")
+            try:
+                m["sim_track"] = sim_track(self.sim.telemetry(s["run_id"]))
+            except (RuntimeError, ConnectionError):
+                m["sim_track"] = []
+            s["ended"] = time.time()
+            self.events.add("missions", f"simulated: {m['name']}"
+                            + (f" · {(m['summary'] or {}).get('flightTimeS')} s" if m.get("summary") else ""), "notice")
+        elif status in SIM_TERMINAL:
+            s["error"] = (run.get("result") or {}).get("reason") or status
+            self.events.add("missions", f"simulation {status}: {m['name']} ({s['error']})", "warning")
+        self.save(m)
 
     # ---- sim -> real ------------------------------------------------------------------------
     def from_sim_run(self, run_id: str, who: str = "") -> dict:

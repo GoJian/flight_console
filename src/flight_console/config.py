@@ -53,6 +53,8 @@ DEFAULTS: dict = {
     "missions": {
         "sim_url": "https://sim.aeromosaix.cloud",
         "sim_api_key_file": "~/.config/aeromosaix/sim_api_key",
+        "sim_speed_factor": 4,          # simulated time runs this much faster than real time
+        "home": {},                     # {name, lat, lon}: a field to generate missions at without GPS
     },
 }
 

@@ -111,18 +111,35 @@
     <div class="duo">
     <section class="panel" aria-labelledby="h-mis">
       <div class="panel-header-row"><h2 id="h-mis">Mission</h2><span class="badge" id="mi-meta"></span></div>
-      <div id="mi-staged" class="item"><span class="dim">No mission staged. Load a simulator run or a .plan below.</span></div>
-      <div class="row mt">
-        <a class="btn btn-sm btn-primary" id="mi-plan" href="#" download hidden>&#8681; Download .plan</a>
-        <button class="btn btn-sm gated" type="button" disabled title="A MAVLink send to the flight controller: needs a decision record and sign-off">Upload to PX4 (not enabled)</button>
-        <span class="note m0">Upload the .plan with QGroundControl.</span>
+      <div class="genform" id="gen-main">
+        <label>Waypoints<input type="number" id="gen-waypoints" step="1" inputmode="numeric"></label>
+        <label>Within (m)<input type="number" id="gen-radius_m" step="any" inputmode="decimal" title="No waypoint farther than this from take-off"></label>
+        <label>Height (m)<input type="number" id="gen-alt_m" step="any" inputmode="decimal" title="Above take-off"></label>
+        <label>Speed (m/s)<input type="number" id="gen-speed_mps" step="any" inputmode="decimal"></label>
       </div>
-      <details class="mt" id="mi-sim"><summary>Simulator runs (sim.aeromosaix.cloud)</summary>
-        <div class="list mt" id="mi-runs"><span class="dim">Open to load.</span></div>
+      <details class="mt"><summary class="small">More: take-off point, route, heights, waiting</summary>
+        <div class="genform mt">
+          <label class="wide">Take-off point<select id="gen-home"></select></label>
+          <label class="ll" hidden>Latitude<input type="number" id="gen-lat" step="any"></label>
+          <label class="ll" hidden>Longitude<input type="number" id="gen-lon" step="any"></label>
+          <label>Route<select id="gen-path"><option value="loop">Around take-off</option><option value="random">Random order</option></select></label>
+          <label>Height ± (m)<input type="number" id="gen-alt_var_m" step="any" title="Each waypoint's height varies by up to this"></label>
+          <label>Wait at each (s)<input type="number" id="gen-hold_s" step="any"></label>
+          <label>Seed<input type="number" id="gen-seed" step="1" placeholder="new each time" title="The same seed and settings give the same mission"></label>
+        </div>
       </details>
-      <details class="mt"><summary>Saved missions and .plan import</summary>
+      <div class="row mt">
+        <button class="btn btn-primary" id="gen-go" type="button">Generate &amp; simulate</button>
+        <span class="small dim" id="gen-msg">The new mission becomes the next flight; its .plan is for QGroundControl.</span>
+      </div>
+      <div class="panel-header-row mt"><b class="small">Previous missions</b><span class="dim small" id="mi-count"></span></div>
+      <div class="list mislist" id="mi-list"><span class="dim">Loading …</span></div>
+      <div class="row"><button class="btn btn-sm linkish" id="mi-more" type="button" hidden>Show more</button></div>
+      <details class="mt"><summary class="small">Import a simulator run or a .plan</summary>
         <div class="row mt"><input type="file" id="mi-file" accept=".plan,application/json"><span class="dim small">QGroundControl .plan</span></div>
-        <div class="list mt" id="mi-list"></div>
+        <details class="mt" id="mi-sim"><summary class="small">Runs on sim.aeromosaix.cloud</summary>
+          <div class="list mt" id="mi-runs"><span class="dim">Open to load.</span></div>
+        </details>
       </details>
     </section>
 

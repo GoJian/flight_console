@@ -34,3 +34,6 @@ aeroslam:
 missions:
   sim_url: https://sim.aeromosaix.cloud
   sim_api_key_file: ~/.config/aeromosaix/sim_api_key    # one line, mode 600; never in git
+  sim_speed_factor: 4           # simulations run this much faster than real time (results unchanged)
+  # take-off point for generated missions when the drone has no GPS fix; set it to your flying field
+  home: {name: "Simulator take-off point", lat: 29.506932, lon: -95.017531}

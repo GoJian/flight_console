@@ -37,8 +37,14 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   updates flight_recorder's index).
 - **AeroSLAM:** processes finished sessions on the drone (and uploads them to the map service),
   with progress and a link to the 3D viewer.
-- **Missions:** simulator runs → staged mission → QGroundControl `.plan`; after the flight a
-  report of real against simulated, and a re-fly in the simulator.
+- **Missions:** choose how many waypoints, how far, how high and how fast (more: take-off point,
+  route, height variation, waiting, seed) and **Generate & simulate**: the console makes a random
+  mission around the take-off point, flies it on sim.aeromosaix.cloud and makes it the next flight
+  (shown on the map with its simulated track; `.plan` for QGroundControl). Every mission is kept as a
+  record (settings and seed, simulated result, flights that used it). After the flight a report of
+  real against simulated, and a re-fly in the simulator. Simulator runs and `.plan` files can still
+  be imported. Take-off point: the drone's GPS (3D fix), the last one used, `missions.home` in the
+  config, or typed in.
 - **Drone computer:** CPU, GPU, memory, temperatures, input power, power mode, disk minutes left,
   Wi-Fi signal, Tailscale.
 

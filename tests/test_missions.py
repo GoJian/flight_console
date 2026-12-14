@@ -1,3 +1,4 @@
+import math
 import json
 import struct
 import threading
@@ -135,3 +136,31 @@ def test_no_key_is_a_clear_error(cfg):
     m = Missions(cfg, EventLog())
     with pytest.raises(PermissionError, match="no simulator API key"):
         m.sim.runs()
+
+
+def test_generated_mission_is_simulated_staged_and_recorded(sim, cfg):
+    from flight_console.missions import gen_params, random_mission
+    p = gen_params({"waypoints": 5, "radius_m": 60, "alt_m": 12, "speed_mps": 5, "seed": 11})
+    a, b = random_mission(p, LAT0, LON0), random_mission(p, LAT0, LON0)
+    assert a == b and len(a["waypoints"]) == 6 and a["waypoints"][0]["lat"] == LAT0       # WP1 = take-off
+    assert all(math.hypot(n, e) <= 60.01 for n, e, _ in a["route_ne"])
+    with pytest.raises(ValueError, match="waypoints must be from"):
+        gen_params({"waypoints": 0})
+    m = sim.generate({"waypoints": 3, "radius_m": 30, "seed": 5}, {"lat": LAT0, "lon": LON0, "from": "field"}, "tester")
+    assert sim.staged_id == m["id"] and m["sim"]["run_id"] == "r43"                        # staged, submitted
+    spec = FakeSim.posted[-1]
+    assert spec["mission"]["waypoints"] == m["waypoints"] and spec["sim"]["speedFactor"] == 4
+    assert spec["metadata"] == {"source": "flight_console", "mission": m["id"]}
+    sim._poll(sim.get(m["id"]))                                                             # the run has ended
+    done = sim.get(m["id"])
+    assert done["sim"]["status"] == "completed" and done["summary"]["flightTimeS"] == 60.0 and len(done["sim_track"]) == 30
+    rec = [x for x in sim.list() if x["id"] == m["id"]][0]
+    assert rec["source"]["params"]["seed"] == 5 and rec["flown"] == []
+    sim.delete(m["id"])
+    assert sim.staged_id is None and not [x for x in sim.list() if x["id"] == m["id"]]
+
+
+def test_generate_without_simulator_key_still_saves(cfg):
+    m = Missions(cfg, EventLog())
+    out = m.generate({"waypoints": 2, "seed": 3}, {"lat": LAT0, "lon": LON0}, "t")
+    assert out["sim"]["status"] == "not sent" and "API key" in out["sim"]["error"] and m.staged_id == out["id"]

@@ -310,6 +310,7 @@ function addEvents(list) {
     `<li class="${esc(e.level)}"><span>${hhmmss(e.t)}</span><span class="src">${esc(e.source)}</span><span>${esc(e.text)}</span></li>`).join('');
   $('ev-meta').textContent = `${S.events.length}`;
   if (list.some((e) => ['recorder', 'aeroslam', 'missions'].includes(e.source))) { loadSessions(); }
+  if (list.some((e) => e.source === 'missions')) loadMissions();
 }
 
 // ------------------------------------------------------------------ map (local north/east, no tiles needed)
@@ -469,25 +470,90 @@ function showReport(rep) {
 
 // ------------------------------------------------------------------ missions (sim -> real)
 function renderStaged(m) {
-  const el = $('mi-staged'), a = $('mi-plan');
-  if (!m) { el.innerHTML = '<span class="dim">No mission staged. Load a simulator run or a .plan below.</span>'; a.hidden = true; S.simTrack = S.simTrack || []; return; }
-  const sum = m.summary || {};
-  el.innerHTML = `<div class="row spread"><span class="t">${esc(m.name)}</span><span class="dim">${(m.waypoints || []).length} waypoints</span></div>
-    <span class="dim">${m.source && m.source.kind === 'sim_run' ? `simulator run ${esc(m.source.run_id)}` : 'imported .plan'}${sum.flightTimeS ? ` · simulated ${dur(sum.flightTimeS)}, ${fmt(sum.distanceFlownM, 0)} m, ${fmt(sum.energyUsedWh, 1)} Wh` : ''}</span>`;
-  a.hidden = false; a.href = `/api/missions/${encodeURIComponent(m.id)}/plan`;
-  $('mi-meta').textContent = 'staged for the next flight';
-  if (S.stagedId !== m.id) { S.stagedId = m.id; get(`missions/${encodeURIComponent(m.id)}`).then((full) => { S.simTrack = full.sim_track || []; drawMap(); }).catch(() => {}); }
+  // the next flight's mission is shown on the map (its plan, and its simulated track once simulated)
+  $('mi-meta').textContent = m ? `next flight: ${m.name}` : 'no mission for the next flight';
+  $('mi-meta').title = $('mi-meta').textContent;
+  if (!m) { S.simTrack = []; S.stagedKey = null; return; }
+  const key = `${m.id}:${m.summary ? 1 : 0}`;
+  if (S.stagedKey !== key) {
+    S.stagedKey = key;
+    get(`missions/${encodeURIComponent(m.id)}`).then((full) => { S.simTrack = full.sim_track || []; drawMap(); }).catch(() => {});
+  }
+}
+
+// ---- mission generator: a few numbers -> waypoints -> simulator -> next flight
+const GEN = { d: null, limit: 4, keys: ['waypoints', 'radius_m', 'alt_m', 'speed_mps', 'alt_var_m', 'hold_s'] };
+function genFill(g) {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('gen') || '{}'); } catch (e) { /* none */ }
+  for (const k of GEN.keys) {
+    const el = $(`gen-${k}`), lim = g.params[k];
+    el.min = lim.min; el.max = lim.max; el.title = `${el.title ? `${el.title}. ` : ''}${lim.min} to ${lim.max}`;
+    if (el.value === '') el.value = saved[k] ?? lim.default;
+  }
+  if (saved.path) $('gen-path').value = saved.path;
+  const sel = $('gen-home'), cur = sel.value || saved.home;
+  sel.innerHTML = g.homes.map((h) => `<option value="${esc(h.from)}">${esc(h.label)} · ${esc(h.lat.toFixed(5))}, ${esc(h.lon.toFixed(5))}</option>`).join('')
+    + '<option value="entered">Enter coordinates …</option>';
+  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+  if (saved.lat !== undefined && $('gen-lat').value === '') { $('gen-lat').value = saved.lat; $('gen-lon').value = saved.lon; }
+  genHome();
+}
+function genHome() { document.querySelectorAll('.genform .ll').forEach((l) => { l.hidden = $('gen-home').value !== 'entered'; }); }
+$('gen-home').onchange = genHome;
+$('gen-go').onclick = async () => {
+  const params = { path: $('gen-path').value };
+  for (const k of GEN.keys) {
+    const el = $(`gen-${k}`);
+    if (!el.checkValidity() || el.value === '') { el.focus(); $('gen-msg').textContent = `${el.parentElement.firstChild.textContent.trim()}: ${el.min} to ${el.max}`; return; }
+    params[k] = Number(el.value);
+  }
+  if ($('gen-seed').value !== '') params.seed = Number($('gen-seed').value);
+  const from = $('gen-home').value;
+  const home = from === 'entered' ? { from, lat: Number($('gen-lat').value), lon: Number($('gen-lon').value) } : { from };
+  localStorage.setItem('gen', JSON.stringify({ ...params, seed: undefined, home: from, lat: $('gen-lat').value, lon: $('gen-lon').value }));
+  $('gen-go').disabled = true; $('gen-msg').textContent = 'Generating …';
+  try {
+    const m = await cmd('missions/generate', { params, home, simulate: true });
+    $('gen-msg').textContent = m.sim && m.sim.run_id ? 'Simulating: results appear below when the run ends.'
+      : `Generated; not simulated: ${m.sim && m.sim.error ? m.sim.error : 'no simulator'}`;
+    loadMissions();
+  } catch (e) { $('gen-msg').textContent = e.message; } finally { $('gen-go').disabled = false; }
+};
+function simLine(m) {
+  const s = m.sim || {}, sum = m.summary;
+  if (sum && sum.flightTimeS) return `simulated: ${dur(sum.flightTimeS)} · ${fmt(sum.distanceFlownM, 0)} m · ${fmt(sum.energyUsedWh, 1)} Wh`;
+  if (s.run_id && !['completed', 'failed', 'timeout', 'cancelled'].includes(s.status)) return `<span class="warn-text">simulating (${esc(s.status || 'queued')}) …</span>`;
+  if (s.error) return `<span class="error">not simulated: ${esc(s.error)}</span>`;
+  return m.source && m.source.kind === 'plan_file' ? 'imported .plan' : 'not simulated';
 }
 async function loadMissions() {
   try {
     const d = await get('missions');
-    $('mi-list').innerHTML = d.missions.map((m) => `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}</span>
-      <span class="dim">${esc(m.waypoints)} wp</span></div><div class="acts">
-      <button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" ${d.staged === m.id ? 'disabled' : ''}>${d.staged === m.id ? 'staged' : 'Stage'}</button>
-      <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download>.plan</a></div></div>`).join('') || '<span class="dim">None saved.</span>';
-    S.simKey = d.sim_key; S.keyFile = d.key_file;
+    GEN.d = d; S.simKey = d.sim_key; S.keyFile = d.key_file;
+    if (d.generator) genFill(d.generator);
+    const all = d.missions.sort((a, b) => (b.created || 0) - (a.created || 0));
+    $('mi-count').textContent = all.length ? `${all.length}` : '';
+    $('mi-more').hidden = all.length <= GEN.limit;
+    $('mi-list').innerHTML = all.slice(0, GEN.limit).map((m) => {
+      const next = d.staged === m.id, simulable = !(m.summary && m.summary.flightTimeS) && !(m.sim && m.sim.run_id && !['failed', 'timeout', 'cancelled'].includes(m.sim.status));
+      const when = m.created ? new Date(m.created * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      const src = m.source && m.source.kind === 'sim_run' ? 'simulator run' : m.source && m.source.kind === 'generated' ? `seed ${esc(m.source.params.seed)}` : '';
+      return `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}${next ? '<span class="tag next">next flight</span>' : ''}${m.flown && m.flown.length ? `<span class="tag flown" title="${esc(m.flown.join(', '))}">flown ${m.flown.length}×</span>` : ''}</span>
+        <span class="dim small">${esc(when)}</span></div>
+        <span class="dim small">${simLine(m)}${src ? ` · ${src}` : ''}</span>
+        <div class="acts">
+          ${next ? '' : `<button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" title="Make it the next flight's mission (shown on the map, used by the flight report)">Use next</button>`}
+          <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download title="For QGroundControl">.plan</a>
+          ${simulable ? `<button class="btn btn-sm" type="button" data-mis="simulate" data-id="${esc(m.id)}">Simulate</button>` : ''}
+          <button class="btn btn-sm danger" type="button" data-mis="delete" data-id="${esc(m.id)}" data-name="${esc(m.name)}">Delete</button>
+        </div></div>`;
+    }).join('') || '<span class="dim">None yet: generate one above.</span>';
+    if (all.some((m) => m.sim && m.sim.run_id && !['completed', 'failed', 'timeout', 'cancelled'].includes(m.sim.status))) {
+      clearTimeout(GEN.t); GEN.t = setTimeout(loadMissions, 10000);   // events also refresh it when the run ends
+    }
   } catch (e) { /* event shown */ }
 }
+$('mi-more').onclick = () => { GEN.limit += 8; loadMissions(); };
 $('mi-sim').addEventListener('toggle', async (e) => {
   if (!e.target.open) return;
   const el = $('mi-runs');
@@ -507,6 +573,11 @@ document.addEventListener('click', async (e) => {
   try {
     if (b.dataset.mis === 'sim') { const m = await cmd('missions/from-sim', { run_id: b.dataset.id }); await cmd(`missions/${encodeURIComponent(m.id)}/stage`); }
     if (b.dataset.mis === 'stage') await cmd(`missions/${encodeURIComponent(b.dataset.id)}/stage`);
+    if (b.dataset.mis === 'simulate') await cmd(`missions/${encodeURIComponent(b.dataset.id)}/simulate`);
+    if (b.dataset.mis === 'delete') {
+      if (!confirm(`Delete the mission "${b.dataset.name}" from the drone's records?\n\nFlight reports that used it keep their copy.`)) return;
+      await cmd(`missions/${encodeURIComponent(b.dataset.id)}/delete`);
+    }
     loadMissions();
   } finally { b.disabled = false; }
 });

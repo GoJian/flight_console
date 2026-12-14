@@ -23,7 +23,7 @@ from .fc_link import FcLink
 from .guard import Guard
 from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
-from .missions import Missions
+from .missions import GEN_PARAMS, PATHS, Missions
 from .proc import clean_env
 from .recorder_ctl import RecorderControl
 from .sessions import describe, list_sessions, session_path
@@ -67,11 +67,13 @@ class Console:
             self.camera.start()
         if self.cfg["vsa_guard"]["autostart"]:
             self.guard.start("startup")
+        self.missions.start()
 
     def stop(self) -> None:
         self.events.add("console", "flight console stopping", "info")
         self.recorder.stop_all_blocking()
         self.guard.stop()
+        self.missions.stop()
         if self.camera:
             self.camera.stop()
         if self.fc:
@@ -388,7 +390,53 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
                 "sim_key": bool(console.missions.sim.key), "sim_url": console.missions.sim.url,
                 "key_file": str(console.missions.sim.key_file), "fc_upload": False,
                 "fc_upload_note": "Upload to PX4 is not in the console (a MAVLink send needs a decision "
-                                  "record and sign-off). Download the .plan and upload it with QGroundControl."}
+                                  "record and sign-off). Download the .plan and upload it with QGroundControl.",
+                "generator": {"params": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in GEN_PARAMS.items()},
+                              "paths": list(PATHS), "homes": homes()}}
+
+    def homes() -> list:
+        """Take-off positions to choose from: the drone's GPS (3D fix), the last one used, the configured field."""
+        v = console.vehicle.v
+        out = []
+        if v.get("gps_fix", 0) >= 3 and v.get("lat") is not None:
+            out.append({"from": "drone", "label": f"Drone position (GPS, {v.get('sats', 0)} sats)",
+                        "lat": round(v["lat"], 7), "lon": round(v["lon"], 7)})
+        last = console.missions.last_home()
+        if last:
+            out.append({"from": "last", "label": "Last used", "lat": last["lat"], "lon": last["lon"]})
+        d = console.missions.default_home
+        if d.get("lat") is not None:
+            out.append({"from": "field", "label": d.get("name") or "Field (config)", "lat": d["lat"], "lon": d["lon"]})
+        return out
+
+    @app.post("/api/missions/generate")
+    def generate(request: Request, body: dict = Body(...)):
+        home = body.get("home") or {}
+        if home.get("from") in ("drone", "last", "field"):       # resolve on the drone, not from the page's copy
+            match = [h for h in homes() if h["from"] == home["from"]]
+            if not match:
+                fail(ValueError("that take-off position is not available now"), 409)
+            home = match[0]
+        try:
+            return console.missions.generate(body.get("params") or {}, home, who(request),
+                                             simulate=bool(body.get("simulate", True)))
+        except ValueError as e:
+            fail(e)
+
+    @app.post("/api/missions/{mid}/simulate")
+    def simulate(mid: str, request: Request):
+        try:
+            return console.missions.simulate(mid, who(request))
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+
+    @app.post("/api/missions/{mid}/delete")
+    def mission_delete(mid: str, request: Request):
+        try:
+            console.missions.delete(mid, who(request))
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+        return {"deleted": mid}
 
     @app.get("/api/sim/runs")
     def sim_runs(limit: int = 30):
