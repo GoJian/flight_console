@@ -1,0 +1,216 @@
+"""Live vehicle state from PX4's MAVLink stream: current values, message rates, packet loss,
+the track since arming and 1 Hz history. Fed by fc_link; read by the web layer."""
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections import Counter, deque
+
+from pymavlink import mavutil
+
+M = mavutil.mavlink
+LANDED = {0: "UNDEFINED", 1: "ON_GROUND", 2: "IN_AIR", 3: "TAKEOFF", 4: "LANDING"}
+SEVERITY = {0: "critical", 1: "critical", 2: "critical", 3: "error", 4: "warning", 5: "notice",
+            6: "info", 7: "debug"}
+# SYS_STATUS sensor bits worth naming when unhealthy
+SENSORS = {0x1: "gyro", 0x2: "accel", 0x4: "mag", 0x8: "baro", 0x20: "gps", 0x40: "flow",
+           0x100: "vision", 0x200: "rangefinder", 0x8000: "motors", 0x10000: "rc",
+           0x200000: "ahrs", 0x2000000: "battery", 0x10000000: "prearm"}
+# essential fields, sent even at the "critical" link level
+ESSENTIAL = ("mode", "armed", "landed", "alt", "bat_v", "bat_pct", "gs", "hb_age", "link_ok",
+             "z_ok", "ekf_ok")
+
+
+class Vehicle:
+    def __init__(self, events=None, history_s: int = 3600, track_hz: float = 5.0):
+        self._lock = threading.Lock()
+        self.events = events
+        self.v: dict = {"armed": False, "mode": None, "landed": None}
+        self.t: dict = {}                      # field group -> last update (host time)
+        self.counts: Counter = Counter()       # message type -> count (all time)
+        self._rate_win: deque = deque()        # (t, type)
+        self.received = 0
+        self.lost = 0
+        self._last_seq: dict = {}
+        self._unknown_pending = 0
+        self.track: deque = deque(maxlen=36000)          # (t, n, e, d) since the last arming
+        self._track_dt = 1.0 / track_hz
+        self._track_last = 0.0
+        self.history: deque = deque(maxlen=history_s)   # 1 Hz samples
+        self._hist_last = 0.0
+        self.sysid = None
+        self.arm_listeners: list = []
+        self.flight_no = 0
+        self.armed_since: float | None = None
+
+    # ---- ingest ---------------------------------------------------------------------------
+    def feed(self, m, t: float) -> None:
+        name = m.get_type()
+        arm_change = None
+        with self._lock:
+            self.received += 1
+            self.counts[name] += 1
+            self._rate_win.append((t, name))
+            while self._rate_win and t - self._rate_win[0][0] > 5.0:
+                self._rate_win.popleft()
+            self._loss(m, name)
+            arm_change = self._apply(m, name, t)
+            if t - self._hist_last >= 1.0:
+                self._hist_last = t
+                v = self.v
+                self.history.append((round(t, 1), v.get("alt"), v.get("gs"), v.get("climb"),
+                                     v.get("bat_v"), v.get("bat_a")))
+        if arm_change is not None:
+            if self.events:
+                self.events.add("px4", "armed" if arm_change else "disarmed",
+                                "notice" if arm_change else "info")
+            # run listeners off this thread: starting a recording takes seconds (camera handover),
+            # and this thread also forwards TELEM2 to the recorder and the guard
+            threading.Thread(target=self._notify, args=(arm_change,), name="arm-listeners", daemon=True).start()
+
+    def _notify(self, armed: bool) -> None:
+        for cb in self.arm_listeners:
+            try:
+                cb(armed)
+            except Exception as exc:   # noqa: BLE001
+                if self.events:
+                    self.events.add("console", f"arm listener failed: {exc}", "error")
+
+    def _loss(self, m, name: str) -> None:
+        # Messages missing from pymavlink's dialect parse with unreliable headers; they still use
+        # sequence slots (scripts/fc/listen_test.py, 2026-12-14).
+        if name.startswith("UNKNOWN_"):
+            self._unknown_pending += 1
+            return
+        key = (m.get_srcSystem(), m.get_srcComponent())
+        seq = m.get_seq()
+        if key in self._last_seq:
+            gap = (seq - self._last_seq[key] - 1) % 256
+            self.lost += max(gap - self._unknown_pending, 0)
+        self._last_seq[key] = seq
+        self._unknown_pending = 0
+
+    def _apply(self, m, name: str, t: float):
+        v, arm_change = self.v, None
+        if name == "HEARTBEAT":
+            if m.autopilot == M.MAV_AUTOPILOT_INVALID or m.type == M.MAV_TYPE_GCS:
+                return None
+            self.sysid = m.get_srcSystem()
+            armed = bool(m.base_mode & M.MAV_MODE_FLAG_SAFETY_ARMED)
+            if armed != v.get("armed") and "hb" in self.t:
+                arm_change = armed
+                if armed:
+                    self.flight_no += 1
+                    self.armed_since = t
+                    self.track.clear()
+                else:
+                    self.armed_since = None
+            elif armed and "hb" not in self.t:      # console started while the drone was armed
+                self.flight_no += 1
+                self.armed_since = t
+            v["armed"] = armed
+            v["mode"] = mavutil.mode_string_v10(m)
+            v["sys_status"] = M.enums["MAV_STATE"][m.system_status].name.replace("MAV_STATE_", "") \
+                if m.system_status in M.enums["MAV_STATE"] else str(m.system_status)
+            v["autopilot"] = "PX4" if m.autopilot == M.MAV_AUTOPILOT_PX4 else str(m.autopilot)
+            self.t["hb"] = t
+        elif name == "SYS_STATUS":
+            v["bat_v"] = round(m.voltage_battery / 1000, 2) if m.voltage_battery != 65535 else None
+            v["bat_a"] = round(m.current_battery / 100, 2) if m.current_battery >= 0 else None
+            v["bat_pct"] = m.battery_remaining if m.battery_remaining >= 0 else None
+            v["load"] = round(m.load / 10, 1)
+            bad = m.onboard_control_sensors_enabled & ~m.onboard_control_sensors_health
+            v["unhealthy"] = [n for bit, n in SENSORS.items() if bad & bit]
+            self.t["sys"] = t
+        elif name == "ATTITUDE":
+            v["roll"], v["pitch"] = round(math.degrees(m.roll), 1), round(math.degrees(m.pitch), 1)
+            v["yaw"] = round(math.degrees(m.yaw) % 360, 1)
+            self.t["att"] = t
+        elif name == "LOCAL_POSITION_NED":
+            v["n"], v["e"], v["d"] = round(m.x, 2), round(m.y, 2), round(m.z, 2)
+            v["vn"], v["ve"], v["vd"] = round(m.vx, 2), round(m.vy, 2), round(m.vz, 2)
+            v["alt"] = round((v.get("home_d") or 0.0) - m.z, 2)   # above home
+            v["gs"] = round(math.hypot(m.vx, m.vy), 2)
+            v["climb"] = round(-m.vz, 2)
+            self.t["pos"] = t
+            if t - self._track_last >= self._track_dt:
+                self._track_last = t
+                self.track.append((round(t, 2), v["n"], v["e"], v["d"]))
+        elif name == "GLOBAL_POSITION_INT":
+            v["lat"], v["lon"] = m.lat / 1e7, m.lon / 1e7
+            v["alt_msl"], v["alt_rel"] = round(m.alt / 1000, 2), round(m.relative_alt / 1000, 2)
+            self.t["gpos"] = t
+        elif name == "GPS_RAW_INT":
+            v["gps_fix"], v["sats"] = m.fix_type, m.satellites_visible
+            v["eph"] = round(m.eph / 100, 2) if m.eph != 65535 else None
+            self.t["gps"] = t
+        elif name == "VFR_HUD":
+            v["hdg"], v["throttle"] = m.heading, m.throttle
+            self.t["hud"] = t
+        elif name == "DISTANCE_SENSOR":
+            if m.orientation == M.MAV_SENSOR_ROTATION_PITCH_270:
+                v["range"] = round(m.current_distance / 100, 2)
+                self.t["range"] = t
+        elif name == "EXTENDED_SYS_STATE":
+            v["landed"] = LANDED.get(m.landed_state, str(m.landed_state))
+        elif name == "ESTIMATOR_STATUS":
+            f = m.flags
+            v["ekf_flags"] = f
+            v["ekf_att"] = bool(f & M.ESTIMATOR_ATTITUDE)
+            v["ekf_pos"] = bool(f & (M.ESTIMATOR_POS_HORIZ_REL | M.ESTIMATOR_POS_HORIZ_ABS))
+            v["ekf_ok"] = v["ekf_att"] and not (f & (M.ESTIMATOR_GPS_GLITCH | M.ESTIMATOR_ACCEL_ERROR))
+            v["z_ok"] = bool(f & M.ESTIMATOR_POS_VERT_ABS)
+            self.t["ekf"] = t
+        elif name == "HOME_POSITION":
+            v["home_n"], v["home_e"], v["home_d"] = round(m.x, 2), round(m.y, 2), round(m.z, 2)
+        elif name == "MISSION_CURRENT":
+            v["wp"] = m.seq
+            v["wp_total"] = getattr(m, "total", None)
+        elif name == "RC_CHANNELS":
+            v["rc_rssi"] = m.rssi if m.rssi != 255 else None
+        elif name == "STATUSTEXT" and self.events:
+            text = m.text if isinstance(m.text, str) else m.text.decode(errors="replace")
+            self.events.add("px4", text.rstrip("\x00"), SEVERITY.get(m.severity, "info"))
+        elif name == "MISSION_ITEM_REACHED" and self.events:
+            self.events.add("px4", f"waypoint {m.seq} reached", "info")
+        return arm_change
+
+    # ---- read -----------------------------------------------------------------------------
+    def rates(self) -> dict:
+        with self._lock:
+            if not self._rate_win:
+                return {}
+            span = max(min(5.0, time.time() - self._rate_win[0][0]), 1.0)
+            c = Counter(n for _, n in self._rate_win)
+        return {k: round(n / span, 1) for k, n in c.most_common()}
+
+    def snapshot(self, essential_only: bool = False) -> dict:
+        now = time.time()
+        with self._lock:
+            v = dict(self.v)
+            hb = self.t.get("hb")
+            v["hb_age"] = round(now - hb, 1) if hb else None
+            v["link_ok"] = bool(hb and now - hb < 3.0)
+            v["loss_pct"] = round(100 * self.lost / max(self.lost + self.received, 1), 2)
+            v["flight_no"] = self.flight_no
+            v["armed_for"] = round(now - self.armed_since, 1) if self.armed_since else None
+            v["age"] = {k: round(now - x, 1) for k, x in self.t.items()}
+        if essential_only:
+            return {k: v.get(k) for k in ESSENTIAL}
+        return v
+
+    def track_since(self, t0: float = 0.0, max_points: int = 4000) -> list:
+        with self._lock:
+            pts = [p for p in self.track if p[0] > t0]
+        if len(pts) > max_points:
+            step = math.ceil(len(pts) / max_points)
+            pts = pts[::step] + [pts[-1]]
+        return pts
+
+    def history_list(self, seconds: int = 600) -> list:
+        with self._lock:
+            if not self.history:
+                return []
+            t_end = self.history[-1][0]
+            return [h for h in self.history if h[0] >= t_end - seconds]

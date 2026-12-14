@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AeroMosaix — Flight Console</title>
+<!-- Same family as sim.aeromosaix.cloud and slam.aeromosaix.cloud: their tokens, top bar, flat panels, theme toggle. -->
+<script>
+  try { if (localStorage.getItem('theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 1 15 13H1z%22 fill=%22%234a9eff%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header id="top-bar">
+  <div class="logo">AeroMosaix <span class="sub">Flight Console</span><span class="tag" id="host" title="Runs on the drone computer">drone</span></div>
+  <div class="badges" role="status" aria-live="polite">
+    <span id="b-fc" class="status-badge offline" title="PX4: flight mode, armed">NO FC</span>
+    <span id="b-bat" class="status-badge idle" title="Battery">--</span>
+    <span id="b-rec" class="status-badge idle" title="flight_recorder">REC OFF</span>
+    <span id="b-guard" class="status-badge idle" title="vsa_guard (advisory)">GUARD --</span>
+    <span id="b-link" class="status-badge offline" title="Link between this browser and the drone">LINK --</span>
+    <label class="sr" for="pin">Link level</label>
+    <select id="pin" class="mini" title="Pin the amount of data sent to this browser">
+      <option value="">auto</option><option value="full">full</option><option value="reduced">reduced</option>
+      <option value="telemetry">telemetry only</option><option value="critical">critical only</option>
+    </select>
+    <button id="btn-theme" class="btn btn-icon btn-theme" type="button" title="Switch theme" aria-label="Switch theme"><svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+  </div>
+</header>
+<div id="banner" hidden role="alert"></div>
+
+<main id="app" class="console">
+  <!-- ============================================================ left: flight, guard, recorder -->
+  <div class="col-left">
+    <section class="panel" aria-labelledby="h-flight">
+      <div class="panel-header-row"><h2 id="h-flight">Flight</h2><span class="badge" id="fl-age"></span></div>
+      <div class="telem-grid three" id="flight-grid">
+        <div class="telem-card"><label>Mode</label><span class="val small" id="v-mode">--</span></div>
+        <div class="telem-card"><label>Armed</label><span class="val small" id="v-armed">--</span></div>
+        <div class="telem-card"><label>State</label><span class="val small" id="v-landed">--</span></div>
+        <div class="telem-card"><label>Alt (local)</label><span class="val num" id="v-alt">--</span></div>
+        <div class="telem-card"><label>Speed</label><span class="val num" id="v-gs">--</span></div>
+        <div class="telem-card"><label>Climb</label><span class="val num" id="v-climb">--</span></div>
+        <div class="telem-card"><label>Heading</label><span class="val num" id="v-hdg">--</span></div>
+        <div class="telem-card"><label>Roll / pitch</label><span class="val num small" id="v-att">--</span></div>
+        <div class="telem-card"><label>Range</label><span class="val num" id="v-range">--</span></div>
+        <div class="telem-card"><label>Battery</label><span class="val num small" id="v-bat">--</span></div>
+        <div class="telem-card"><label>GPS</label><span class="val num small" id="v-gps">--</span></div>
+        <div class="telem-card"><label>EKF</label><span class="val small" id="v-ekf">--</span></div>
+        <div class="telem-card"><label>Heartbeat</label><span class="val num small" id="v-hb">--</span></div>
+        <div class="telem-card"><label>FC loss</label><span class="val num small" id="v-loss">--</span></div>
+        <div class="telem-card"><label>Flight</label><span class="val num small" id="v-flight">--</span></div>
+      </div>
+      <canvas class="spark" id="spark" aria-label="Altitude and speed, last 10 minutes"></canvas>
+      <p class="note" id="v-unhealthy"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-guard">
+      <div class="panel-header-row"><h2 id="h-guard">Guard</h2><span class="badge" id="g-meta"></span></div>
+      <ul class="rules" id="g-rules"><li class="na"><i></i><b>waiting for the guard …</b><span></span></li></ul>
+      <div class="enforce" id="g-enforce">Advisory: vsa_guard reports, it sends nothing to PX4. Taking control will be a separate, explicitly enabled path (decision record, SITL tests, sign-off).</div>
+      <div class="row mt">
+        <button class="btn btn-sm" data-cmd="guard/restart" type="button" title="Restart: evaluate from now">Restart</button>
+        <button class="btn btn-sm" data-cmd="guard/stop" type="button">Stop</button>
+        <button class="btn btn-sm" data-cmd="guard/start" type="button">Start</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-rec">
+      <div class="panel-header-row"><h2 id="h-rec">Recorder</h2><span class="badge" id="r-meta"></span></div>
+      <div class="recrow"><b>Camera</b><span class="st" id="r-camera">idle</span>
+        <span class="row"><button class="btn btn-sm btn-start" data-rec="start" data-kind="camera" type="button">Start</button>
+        <button class="btn btn-sm" data-rec="stop" data-kind="camera" type="button">Stop</button></span></div>
+      <div class="recrow"><b>MAVLink</b><span class="st" id="r-mavlink">idle</span>
+        <span class="row"><button class="btn btn-sm btn-start" data-rec="start" data-kind="mavlink" type="button">Start</button>
+        <button class="btn btn-sm" data-rec="stop" data-kind="mavlink" type="button">Stop</button></span></div>
+      <div class="row">
+        <button class="btn btn-start" data-rec="start" data-kind="both" type="button">&#9679; Record both</button>
+        <button class="btn" data-rec="stop" data-kind="both" type="button">&#9632; Stop</button>
+      </div>
+      <label class="toggle mt"><input type="checkbox" id="r-auto"> Start when PX4 arms, stop <span id="r-after">10</span> s after it disarms</label>
+      <div class="telem-grid three mt">
+        <div class="telem-card"><label>Session</label><span class="val small" id="r-session">--</span></div>
+        <div class="telem-card"><label>Size</label><span class="val num small" id="r-size">--</span></div>
+        <div class="telem-card"><label>Disk left</label><span class="val num small" id="r-disk">--</span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============================================================ middle: map, camera, missions -->
+  <div class="col-main">
+    <section class="panel" aria-labelledby="h-map">
+      <div class="panel-header-row"><h2 id="h-map">Map</h2><span class="badge" id="m-meta">local frame, north up</span></div>
+      <div class="mapwrap">
+        <canvas id="map" aria-label="Track since arming, planned mission and simulated track"></canvas>
+        <div class="legend"><span class="l-real">flown</span><span class="l-sim">simulated</span><span class="l-plan">plan</span></div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-cam">
+      <div class="panel-header-row"><h2 id="h-cam">Camera</h2>
+        <div class="seg" role="group" aria-label="Stream">
+          <button type="button" data-stream="color">Colour</button><button type="button" data-stream="depth">Depth</button><button type="button" data-stream="infra1">IR</button><button type="button" data-stream="">Off</button>
+        </div>
+        <span class="badge"><label class="toggle"><input type="checkbox" id="c-preview"> preview camera when not recording</label></span>
+      </div>
+      <div class="camwrap"><img id="cam" alt="Camera preview" hidden><div class="over" id="cam-over">Camera off</div><span class="hz" id="cam-hz"></span></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-mis">
+      <div class="panel-header-row"><h2 id="h-mis">Mission</h2><span class="badge" id="mi-meta"></span></div>
+      <div id="mi-staged" class="item"><span class="dim">No mission staged. Load a simulator run or a .plan below.</span></div>
+      <div class="row mt">
+        <a class="btn btn-sm btn-primary" id="mi-plan" href="#" download hidden>&#8681; Download .plan</a>
+        <button class="btn btn-sm gated" type="button" disabled title="A MAVLink send to the flight controller: needs a decision record and sign-off">Upload to PX4 (not enabled)</button>
+        <span class="note" style="margin:0">Upload the .plan with QGroundControl.</span>
+      </div>
+      <details class="mt" id="mi-sim"><summary>Simulator runs (sim.aeromosaix.cloud)</summary>
+        <div class="list mt" id="mi-runs"><span class="dim">Open to load.</span></div>
+      </details>
+      <details class="mt"><summary>Saved missions and .plan import</summary>
+        <div class="row mt"><input type="file" id="mi-file" accept=".plan,application/json"><span class="dim small">QGroundControl .plan</span></div>
+        <div class="list mt" id="mi-list"></div>
+      </details>
+    </section>
+  </div>
+
+  <!-- ============================================================ right: system, aeroslam, sessions, events -->
+  <div class="col-right">
+    <section class="panel" aria-labelledby="h-sys">
+      <div class="panel-header-row"><h2 id="h-sys">Drone Computer</h2><span class="badge" id="s-mode"></span></div>
+      <div class="telem-grid three">
+        <div class="telem-card"><label>CPU</label><span class="val num" id="s-cpu">--</span></div>
+        <div class="telem-card"><label>GPU</label><span class="val num" id="s-gpu">--</span></div>
+        <div class="telem-card"><label>Memory</label><span class="val num" id="s-mem">--</span></div>
+        <div class="telem-card"><label>Temp</label><span class="val num" id="s-temp">--</span></div>
+        <div class="telem-card"><label>Power in</label><span class="val num" id="s-power">--</span></div>
+        <div class="telem-card"><label>Disk</label><span class="val num small" id="s-disk">--</span></div>
+        <div class="telem-card wide"><label>Network</label><span class="val small" id="s-net">--</span></div>
+      </div>
+      <details class="mt"><summary>MAVLink rates</summary><p class="small dim mt" id="s-rates"></p></details>
+    </section>
+
+    <section class="panel" aria-labelledby="h-slam">
+      <div class="panel-header-row"><h2 id="h-slam">AeroSLAM</h2><span class="badge" id="sl-meta"></span></div>
+      <div id="sl-current"></div>
+      <div class="list" id="sl-jobs"></div>
+      <p class="note">Runs on the drone after a session ends (not real-time on the Orin yet), at low priority and never while recording or armed unless forced.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-ses">
+      <div class="panel-header-row"><h2 id="h-ses">Sessions</h2><button class="btn btn-sm" id="ses-refresh" type="button">Refresh</button></div>
+      <div class="list" id="ses-list"><span class="dim">Loading …</span></div>
+      <div id="report" class="mt"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-ev">
+      <div class="panel-header-row"><h2 id="h-ev">Events</h2><span class="badge" id="ev-meta"></span></div>
+      <ul class="events" id="events"></ul>
+    </section>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Unit tests only: no RealSense, flight controller or ROS 2 in CI (hardware tests are marked).
+stages: [test]
+
+test:
+  stage: test
+  image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+  script:
+    - uv sync --extra dev --frozen
+    - uv run pytest -m "not hardware" -q

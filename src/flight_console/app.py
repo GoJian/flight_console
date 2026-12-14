@@ -1,0 +1,429 @@
+"""flight_console server: components, HTTP API and the per-browser WebSocket (ADR 0001)."""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from .camera import Camera
+from .config import REPO, Config
+from .events import EventLog
+from .fc_link import FcLink
+from .guard import Guard
+from .link import LinkState
+from .missions import Missions
+from .recorder_ctl import RecorderControl
+from .sessions import list_sessions, session_path
+from .slam import Slam
+from .system import System
+from .vehicle import Vehicle
+
+STATIC = REPO / "static"
+STREAMS = ("color", "depth", "infra1")
+
+
+class Console:
+    """Everything that runs on the drone, whether or not a browser is connected."""
+
+    def __init__(self, cfg: Config, with_camera: bool = True, with_fc: bool = True):
+        self.cfg = cfg
+        self.started = time.time()
+        self.events = EventLog(cfg.state_dir / "events.jsonl")
+        self.vehicle = Vehicle(self.events)
+        fc = cfg["fc"]
+        targets = [("127.0.0.1", int(p)) for p in fc["forward"].values()]
+        for hp in fc.get("extra_forward") or []:
+            host, port = str(hp).rsplit(":", 1)
+            targets.append((host, int(port)))
+        self.fc = FcLink(str(fc["source"]), int(fc["baud"]), targets, self.vehicle, self.events) if with_fc else None
+        self.camera = Camera(cfg, self.events) if with_camera else None
+        self.recorder = RecorderControl(cfg, self.events, self.camera)
+        self.guard = Guard(cfg, self.events)
+        self.system = System(cfg)
+        self.missions = Missions(cfg, self.events)
+        self.slam = Slam(cfg, self.events, busy=lambda: self.recorder.status()["recording"]
+                         or bool(self.vehicle.v.get("armed")))
+        self.vehicle.arm_listeners += [self.recorder.on_arm, self.guard.on_arm]
+
+    def start(self) -> None:
+        self.events.add("console", "flight console started", "info")
+        if self.fc:
+            self.fc.start()
+        if self.camera:
+            self.camera.start()
+        if self.cfg["vsa_guard"]["autostart"]:
+            self.guard.start("startup")
+
+    def stop(self) -> None:
+        self.events.add("console", "flight console stopping", "info")
+        self.recorder.stop_all_blocking()
+        self.guard.stop()
+        if self.camera:
+            self.camera.stop()
+        if self.fc:
+            self.fc.stop()
+
+    def status(self) -> dict:
+        st = self.missions.staged()
+        return {"recorder": self.recorder.status(), "guard": self.guard.status(),
+                "camera": self.camera.status() if self.camera else None,
+                "fc": dict(self.fc.status) if self.fc else None,
+                "slam": self.slam.status(),
+                "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints")}
+                if st else None,
+                "sim_key": bool(self.missions.sim.key), "sim_url": self.missions.sim.url}
+
+
+def _networks(cfg) -> list:
+    return [ipaddress.ip_network(n, strict=False) for n in cfg["server"]["allow_networks"]]
+
+
+def allowed(host: str | None, nets: list) -> bool:
+    if not host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return host == "testclient"
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return any(ip in n for n in nets)
+
+
+def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
+    cfg = console.cfg
+    nets = _networks(cfg)
+    app = FastAPI(title="AeroMosaix Flight Console", docs_url="/api/docs", redoc_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=800)
+    done_cmds: OrderedDict = OrderedDict()
+
+    if manage_lifecycle:
+        @app.on_event("startup")
+        def _up():
+            console.start()
+
+        @app.on_event("shutdown")
+        def _down():
+            console.stop()
+
+    @app.middleware("http")
+    async def guard_and_dedup(request: Request, call_next):
+        host = request.client.host if request.client else None
+        if not allowed(host, nets):
+            return JSONResponse({"error": "not allowed from this network"}, status_code=403)
+        cid = request.headers.get("x-command-id")
+        if request.method == "POST" and cid and cid in done_cmds:
+            body, code = done_cmds[cid]           # a retry over a flaky link: same answer, no repeat
+            return Response(body, status_code=code, media_type="application/json")
+        resp = await call_next(request)
+        if request.method == "POST" and cid and resp.status_code < 500:
+            chunks = [c async for c in resp.body_iterator]
+            body = b"".join(chunks)
+            done_cmds[cid] = (body, resp.status_code)
+            while len(done_cmds) > 500:
+                done_cmds.popitem(last=False)
+            return Response(body, status_code=resp.status_code, media_type=resp.media_type,
+                            headers={k: v for k, v in resp.headers.items() if k.lower() != "content-length"})
+        if request.url.path.startswith("/static/"):
+            resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
+    def who(request: Request) -> str:
+        return request.client.host if request.client else "?"
+
+    def fail(exc: Exception, code: int = 400):
+        raise HTTPException(code, str(exc))
+
+    # ---- pages --------------------------------------------------------------------------------
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/slam/{name}/{path:path}")
+    def slam_file(name: str, path: str):
+        root = (console.slam.root / "outputs").resolve()
+        p = (root / name / path).resolve()
+        if root not in p.parents or not p.is_file():
+            raise HTTPException(404)
+        return FileResponse(p)
+
+    # ---- state --------------------------------------------------------------------------------
+    @app.get("/api/status")
+    def status():
+        return {"vehicle": console.vehicle.snapshot(), "system": console.system.snapshot(),
+                **console.status(), "events_seq": console.events.last_seq}
+
+    @app.get("/api/events")
+    def events(since: int = 0):
+        return console.events.since(since)
+
+    @app.get("/api/fc")
+    def fc():
+        return {"link": dict(console.fc.status) if console.fc else None, "rates": console.vehicle.rates(),
+                "received": console.vehicle.received, "lost": console.vehicle.lost}
+
+    # ---- recorder -------------------------------------------------------------------------------
+    @app.post("/api/recorder/start")
+    def rec_start(request: Request, body: dict = Body(default={})):
+        return console.recorder.start(body.get("kinds") or ("camera", "mavlink"), who=who(request))
+
+    @app.post("/api/recorder/stop")
+    def rec_stop(request: Request, body: dict = Body(default={})):
+        return console.recorder.stop(body.get("kinds") or ("camera", "mavlink"), who=who(request))
+
+    @app.post("/api/recorder/auto")
+    def rec_auto(request: Request, body: dict = Body(...)):
+        return console.recorder.set_auto(bool(body.get("enabled")), who=who(request))
+
+    # ---- guard and camera -------------------------------------------------------------------------
+    @app.post("/api/guard/{action}")
+    def guard_action(action: str, request: Request):
+        fn = {"start": console.guard.start, "stop": console.guard.stop, "restart": console.guard.restart}.get(action)
+        if not fn:
+            raise HTTPException(404)
+        return fn(who=who(request))
+
+    @app.post("/api/camera/preview")
+    def preview(request: Request, body: dict = Body(...)):
+        if not console.camera:
+            raise HTTPException(409, "camera disabled")
+        return console.camera.set_preview(bool(body.get("on")), who=who(request))
+
+    # ---- sessions and AeroSLAM ----------------------------------------------------------------------
+    @app.get("/api/sessions")
+    def sessions(limit: int = 20):
+        out = list_sessions(cfg, limit)
+        reports = console.missions.reports
+        for s in out:
+            s["report"] = (reports / f"{s['name']}.json").exists()
+        return out
+
+    @app.post("/api/slam/{kind}")
+    def slam_submit(kind: str, request: Request, body: dict = Body(...)):
+        if kind == "cancel":
+            console.slam.cancel(who(request))
+            return console.slam.status()
+        try:
+            return console.slam.submit(kind, body["session"], bool(body.get("force")), who(request))
+        except FileNotFoundError as e:
+            fail(e, 404)
+        except (RuntimeError, ValueError, KeyError) as e:
+            fail(e, 409)
+
+    # ---- missions -------------------------------------------------------------------------------------
+    @app.get("/api/missions")
+    def missions():
+        return {"missions": console.missions.list(), "staged": console.missions.staged_id,
+                "sim_key": bool(console.missions.sim.key), "sim_url": console.missions.sim.url,
+                "key_file": str(console.missions.sim.key_file), "fc_upload": False,
+                "fc_upload_note": "Upload to PX4 is not in the console (a MAVLink send needs a decision "
+                                  "record and sign-off). Download the .plan and upload it with QGroundControl."}
+
+    @app.get("/api/sim/runs")
+    def sim_runs(limit: int = 30):
+        try:
+            return console.missions.sim.runs(limit)
+        except PermissionError as e:
+            fail(e, 412)
+        except (ConnectionError, RuntimeError) as e:
+            fail(e, 502)
+
+    @app.post("/api/missions/from-sim")
+    def from_sim(request: Request, body: dict = Body(...)):
+        try:
+            return console.missions.from_sim_run(str(body["run_id"]), who(request))
+        except PermissionError as e:
+            fail(e, 412)
+        except (ConnectionError, RuntimeError, ValueError, KeyError) as e:
+            fail(e, 502)
+
+    @app.post("/api/missions/import")
+    def import_plan(request: Request, body: dict = Body(...)):
+        try:
+            return console.missions.import_plan(body["text"], body.get("name", ""), who(request))
+        except (ValueError, KeyError) as e:
+            fail(e)
+
+    @app.get("/api/missions/{mid}")
+    def mission(mid: str):
+        try:
+            return console.missions.get(mid)
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+
+    @app.post("/api/missions/{mid}/stage")
+    def stage(mid: str, request: Request):
+        try:
+            return console.missions.stage(mid, who(request))
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+
+    @app.get("/api/missions/{mid}/plan")
+    def plan(mid: str):
+        try:
+            text = console.missions.to_plan(mid)
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+        return Response(text, media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{mid}.plan"'})
+
+    @app.post("/api/sessions/{name}/compare")
+    def compare(name: str, request: Request, body: dict = Body(default={})):
+        try:
+            return console.missions.compare(session_path(cfg, name), body.get("mission_id"), who(request))
+        except FileNotFoundError as e:
+            fail(e, 404)
+
+    @app.get("/api/reports/{name}")
+    def report(name: str):
+        try:
+            return console.missions.report(name)
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
+
+    @app.post("/api/reports/{name}/{action}")
+    def report_action(name: str, action: str, request: Request):
+        try:
+            if action == "refly":
+                return console.missions.refly(name, who(request))
+            if action == "refresh":
+                return console.missions.refly_update(name)
+        except PermissionError as e:
+            fail(e, 412)
+        except (OSError, ValueError) as e:
+            fail(e, 404)
+        except (ConnectionError, RuntimeError) as e:
+            fail(e, 502)
+        raise HTTPException(404)
+
+    # ---- the browser's live channel ----------------------------------------------------------------
+    @app.websocket("/ws")
+    async def ws(sock: WebSocket):
+        host = sock.client.host if sock.client else None
+        if not allowed(host, nets):
+            await sock.close(code=4403)
+            return
+        await sock.accept()
+        client = f"{host}:{sock.client.port if sock.client else 0}:{id(sock)}"
+        link = LinkState()
+        wish = {"streams": [], "on": True}
+        state = {"last_seq": 0, "hello": asyncio.Event()}
+        await run_client(console, sock, client, link, wish, state)
+
+    return app
+
+
+async def run_client(console: Console, sock: WebSocket, client: str, link: LinkState, wish: dict, state: dict):
+    """One browser: a receiver task and a sender loop, both ending when the socket closes."""
+    alive = {"ok": True}
+
+    async def send(obj) -> None:
+        if isinstance(obj, (bytes, bytearray)):
+            await asyncio.wait_for(sock.send_bytes(obj), timeout=10)
+        else:
+            await asyncio.wait_for(sock.send_text(json.dumps(obj, separators=(",", ":"), default=str)), timeout=10)
+
+    async def receive():
+        try:
+            while True:
+                msg = json.loads(await sock.receive_text())
+                k = msg.get("type")
+                if k == "pong":
+                    link.pong(int(msg.get("id", -1)))
+                elif k == "hello":
+                    state["last_seq"] = int(msg.get("last_seq") or 0)
+                    state["hello"].set()
+                elif k == "vack":
+                    link.video_sent_at = None
+                elif k == "video":
+                    wish["streams"] = [s for s in msg.get("streams", []) if s in STREAMS]
+                elif k == "pin":
+                    link.pinned = msg.get("level") or None
+        except (WebSocketDisconnect, RuntimeError, ValueError, asyncio.CancelledError):
+            pass
+        finally:
+            alive["ok"] = False
+
+    rx = asyncio.create_task(receive())
+    cam = console.camera
+    try:
+        try:
+            await asyncio.wait_for(state["hello"].wait(), timeout=5)
+        except asyncio.TimeoutError:
+            pass
+        v = console.vehicle
+        await send({"type": "snapshot", "srv_t": time.time(), "vehicle": v.snapshot(),
+                    "track": v.track_since(0, 3000), "history": v.history_list(600),
+                    "system": console.system.snapshot(), **console.status(),
+                    "events": console.events.since(state["last_seq"], 300), "level": link.level,
+                    "host": console.system.snapshot()["hostname"]})
+        sent_seq = console.events.last_seq
+        last = {"tick": 0.0, "ping": 0.0, "track": time.time(), "status": time.time(), "system": time.time(),
+                "video": 0.0}
+        track_t = time.time()
+        video_seq: dict = {}
+        cam_want = None
+        while alive["ok"]:
+            now = time.time()
+            level = link.update()
+            p = link.params
+            if now - last["ping"] >= 1.0:
+                last["ping"] = now
+                await send(link.next_ping())
+            new_events = console.events.since(sent_seq, 100)
+            if new_events:
+                sent_seq = new_events[-1]["seq"]
+                await send({"type": "events", "events": new_events})
+            if now - last["tick"] >= 1.0 / p["tick_hz"]:
+                last["tick"] = now
+                await send({"type": "tick", "srv_t": now, "level": level, "pinned": link.pinned,
+                            "rtt": round(link.rtt_ms) if link.rtt_ms is not None else None,
+                            "v": v.snapshot(essential_only=level == "critical")})
+            if now - last["track"] >= p["track_s"]:
+                last["track"] = now
+                pts = v.track_since(track_t, 2000)
+                if pts:
+                    track_t = pts[-1][0]
+                await send({"type": "track", "points": pts, "flight_no": v.flight_no})
+            if now - last["status"] >= p["status_s"]:
+                last["status"] = now
+                await send({"type": "status", **console.status()})
+            if now - last["system"] >= p["system_s"]:
+                last["system"] = now
+                await send({"type": "system", "system": console.system.snapshot(), "rates": v.rates()})
+            # camera: only when the level allows it, one frame in flight at a time
+            if cam:
+                want = (tuple(wish["streams"]), p["fps"], p["width"], p["quality"]) \
+                    if p["fps"] and wish["streams"] else ((), 0, 0, 0)
+                if want != cam_want:
+                    cam.want(client, list(want[0]), want[1], want[2], want[3])
+                    cam_want = want
+                if want[0] and link.video_sent_at is None and now - last["video"] >= 1.0 / p["fps"]:
+                    for s in want[0]:
+                        f = cam.latest(s)
+                        if f and f[0] != video_seq.get(s) and now - f[3] < 2.0:
+                            video_seq[s] = f[0]
+                            name = s.encode()
+                            await send(bytes([len(name)]) + name + f[2])
+                            link.video_sent_at = time.monotonic()
+                            last["video"] = now
+                            break
+                elif link.video_stall() > 5.0:
+                    link.video_sent_at = None        # the ack was lost; try again
+            await asyncio.sleep(0.02)
+    except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError, OSError):
+        pass
+    finally:
+        rx.cancel()
+        if cam:
+            cam.want(client, [], 0, 0)

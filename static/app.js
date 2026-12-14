@@ -1,0 +1,479 @@
+// AeroMosaix flight console: browser side. The drone does all the work; this page only shows
+// it and sends commands. It keeps working on a bad link: the server sends less (see the LINK
+// badge), the page shows how old its data is, and it reconnects and catches up by itself.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const S = {
+  v: {}, status: {}, system: {}, rates: {}, track: [], history: [], events: [], lastSeq: 0,
+  level: null, rtt: null, lastTick: 0, connected: false, flightNo: null, streams: [], host: '',
+};
+const fmt = (x, d = 1, unit = '') => (x === null || x === undefined || Number.isNaN(x)) ? '--' : `${Number(x).toFixed(d)}${unit}`;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const bytes = (b) => b === null || b === undefined ? '--' : b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e6).toFixed(0)} MB`;
+const hhmmss = (t) => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
+const dur = (s) => s === null || s === undefined ? '--' : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+// ------------------------------------------------------------------ theme (same as the sites)
+$('btn-theme').onclick = () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  document.documentElement.dataset.theme = light ? 'light' : '';
+  try { localStorage.setItem('theme', light ? 'light' : 'dark'); } catch (e) { /* private mode */ }
+  drawMap(); drawSpark();
+};
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// ------------------------------------------------------------------ the live channel
+let ws = null, backoff = 500, img = null;
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.binaryType = 'blob';
+  ws.onopen = () => {
+    backoff = 500; S.connected = true;
+    ws.send(JSON.stringify({ type: 'hello', last_seq: S.lastSeq }));
+    ws.send(JSON.stringify({ type: 'video', streams: S.streams }));
+    const pin = $('pin').value; if (pin) ws.send(JSON.stringify({ type: 'pin', level: pin }));
+  };
+  ws.onclose = () => {
+    S.connected = false;
+    setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 5000);
+  };
+  ws.onerror = () => { try { ws.close(); } catch (e) { /* already closed */ } };
+  ws.onmessage = (e) => {
+    if (typeof e.data !== 'string') return onFrame(e.data);
+    const m = JSON.parse(e.data);
+    switch (m.type) {
+      case 'ping': ws.send(JSON.stringify({ type: 'pong', id: m.id })); break;
+      case 'snapshot': onSnapshot(m); break;
+      case 'tick': S.v = { ...S.v, ...m.v }; S.level = m.level; S.rtt = m.rtt; S.lastTick = Date.now(); renderSoon(); break;
+      case 'track': onTrack(m); break;
+      case 'status': S.status = m; renderSoon('status'); break;
+      case 'system': S.system = m.system; S.rates = m.rates; renderSoon('system'); break;
+      case 'events': addEvents(m.events); break;
+    }
+  };
+}
+
+async function onFrame(blob) {
+  // [1 byte name length][name][JPEG]; acknowledged at once so the next frame can come
+  const head = new Uint8Array(await blob.slice(0, 1).arrayBuffer());
+  const n = head[0];
+  const name = new TextDecoder().decode(await blob.slice(1, 1 + n).arrayBuffer());
+  if (ws && ws.readyState === 1) ws.send('{"type":"vack"}');
+  if (!S.streams.includes(name)) return;
+  const url = URL.createObjectURL(blob.slice(1 + n, blob.size, 'image/jpeg'));
+  const el = $('cam');
+  el.onload = () => { if (img) URL.revokeObjectURL(img); img = url; };
+  el.src = url; el.hidden = false;
+  S.lastFrame = Date.now();
+}
+
+function onSnapshot(m) {
+  S.v = m.vehicle; S.status = m; S.system = m.system; S.host = m.host || '';
+  S.track = m.track || []; S.history = m.history || []; S.level = m.level; S.lastTick = Date.now();
+  S.flightNo = m.vehicle.flight_no;
+  addEvents(m.events || []);
+  $('host').textContent = S.host || 'drone';
+  renderSoon('status'); renderSoon('system');
+  loadSessions(); loadMissions();
+}
+
+function onTrack(m) {
+  if (m.flight_no !== S.flightNo) { S.track = []; S.flightNo = m.flight_no; }
+  S.track.push(...m.points);
+  if (S.track.length > 20000) S.track.splice(0, S.track.length - 20000);
+  if (S.v.alt !== undefined) {
+    const last = S.history[S.history.length - 1];
+    const now = Date.now() / 1000;
+    if (!last || now - last[0] >= 1) S.history.push([now, S.v.alt, S.v.gs, S.v.climb, S.v.bat_v, S.v.bat_a]);
+    if (S.history.length > 600) S.history.shift();
+  }
+  drawMap(); drawSpark();
+}
+
+// ------------------------------------------------------------------ commands (idempotent retries)
+async function cmd(path, body = {}, method = 'POST') {
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  let lastErr;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(`/api/${path}`, {
+        method, headers: { 'Content-Type': 'application/json', 'X-Command-Id': id },
+        body: method === 'POST' ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(data.detail || data.error || `HTTP ${r.status}`), { http: true });
+      return data;
+    } catch (e) {
+      lastErr = e;
+      if (e.http) break;                         // the drone answered: do not retry
+      await new Promise((res) => setTimeout(res, 800 * (i + 1)));
+    }
+  }
+  toast(lastErr.message, 'error');
+  throw lastErr;
+}
+const get = (path) => cmd(path, undefined, 'GET');
+
+function toast(text, level = 'info') {
+  addEvents([{ seq: 0, t: Date.now() / 1000, source: 'browser', level, text }]);
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.cmd) { b.disabled = true; try { await cmd(b.dataset.cmd); } finally { b.disabled = false; } }
+  if (b.dataset.rec) {
+    const kinds = b.dataset.kind === 'both' ? ['camera', 'mavlink'] : [b.dataset.kind];
+    b.disabled = true;
+    try { S.status.recorder = await cmd(`recorder/${b.dataset.rec}`, { kinds }); renderSoon('status'); }
+    finally { setTimeout(() => { b.disabled = false; }, 800); }
+  }
+  if (b.dataset.stream !== undefined) setStreams(b.dataset.stream ? [b.dataset.stream] : []);
+});
+$('r-auto').onchange = (e) => cmd('recorder/auto', { enabled: e.target.checked });
+$('c-preview').onchange = (e) => cmd('camera/preview', { on: e.target.checked });
+$('pin').onchange = (e) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pin', level: e.target.value || null })); };
+
+function setStreams(list) {
+  S.streams = list;
+  try { localStorage.setItem('streams', JSON.stringify(list)); } catch (e) { /* ignore */ }
+  document.querySelectorAll('[data-stream]').forEach((x) => x.classList.toggle('on', (x.dataset.stream || '') === (list[0] || '')));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'video', streams: list }));
+  renderSoon();
+}
+
+// ------------------------------------------------------------------ rendering
+let pending = null; const dirty = new Set();
+function renderSoon(what = 'tick') { dirty.add(what); if (!pending) pending = requestAnimationFrame(render); }
+function render() {
+  pending = null;
+  renderTick();
+  if (dirty.has('status')) renderStatus();
+  if (dirty.has('system')) renderSystem();
+  dirty.clear();
+}
+
+function setVal(id, text, cls = '') { const el = $(id); el.textContent = text; el.className = `val ${el.classList.contains('num') ? 'num ' : ''}${el.classList.contains('small') ? 'small ' : ''}${cls}`; }
+function badge(id, text, cls) { const el = $(id); el.textContent = text; el.className = `status-badge ${cls}`; }
+
+function renderTick() {
+  const v = S.v;
+  const ok = v.link_ok;
+  badge('b-fc', ok ? `${v.mode || '?'} · ${v.armed ? 'ARMED' : 'disarmed'}` : 'NO FC', !ok ? 'offline' : v.armed ? 'armed' : 'running');
+  badge('b-bat', v.bat_v ? `${fmt(v.bat_v, 1, ' V')}${v.bat_pct !== null && v.bat_pct !== undefined ? ` · ${v.bat_pct}%` : ''}` : 'BAT --',
+    v.bat_pct !== null && v.bat_pct !== undefined && v.bat_pct < 25 ? 'offline' : 'idle');
+  const lvl = S.level || '--';
+  badge('b-link', `LINK ${lvl}${S.rtt !== null && S.rtt !== undefined ? ` · ${S.rtt} ms` : ''}`,
+    !S.connected ? 'offline' : lvl === 'full' ? 'running' : lvl === 'reduced' ? 'idle' : 'warn');
+  setVal('v-mode', v.mode || '--');
+  setVal('v-armed', v.armed ? `ARMED ${dur(v.armed_for)}` : 'disarmed', v.armed ? 'bad' : '');
+  setVal('v-landed', (v.landed || '--').replace('_', ' ').toLowerCase());
+  setVal('v-alt', fmt(v.alt, 1, ' m'));
+  setVal('v-gs', fmt(v.gs, 1, ' m/s'));
+  setVal('v-climb', fmt(v.climb, 1, ' m/s'));
+  setVal('v-hdg', fmt(v.hdg ?? v.yaw, 0, '°'));
+  setVal('v-att', `${fmt(v.roll, 0, '°')} / ${fmt(v.pitch, 0, '°')}`);
+  setVal('v-range', fmt(v.range, 2, ' m'));
+  setVal('v-bat', v.bat_v ? `${fmt(v.bat_v, 2, ' V')} ${v.bat_a !== null && v.bat_a !== undefined ? fmt(v.bat_a, 1, ' A') : ''}` : 'no data');
+  setVal('v-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats`, v.gps_fix >= 3 ? 'good' : '');
+  setVal('v-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
+  setVal('v-hb', v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`, v.link_ok ? '' : 'bad');
+  setVal('v-loss', fmt(v.loss_pct, 2, ' %'), v.loss_pct > 2 ? 'warnv' : '');
+  setVal('v-flight', v.flight_no ? `#${v.flight_no}` : 'none yet');
+  $('v-unhealthy').textContent = v.unhealthy && v.unhealthy.length ? `PX4 reports unhealthy: ${v.unhealthy.join(', ')}` : '';
+  const essential = S.level === 'critical';
+  $('flight-grid').querySelectorAll('.telem-card').forEach((c, i) => c.classList.toggle('stale', essential && i > 5 && i !== 9));
+
+  // camera overlay
+  const cam = S.status.camera;
+  let over = '';
+  if (!S.streams.length) over = 'Camera off';
+  else if (S.level === 'telemetry' || S.level === 'critical') over = `Video paused: the link is at "${S.level}", telemetry first.`;
+  else if (!cam || !cam.bridge) over = 'Camera bridge not running (ROS 2)';
+  else if (!cam.live) over = cam.preview_on ? 'Waiting for the camera …' : 'No camera stream. Start a recording, or tick "preview camera".';
+  else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
+  $('cam-over').textContent = over; $('cam-over').hidden = !over;
+  $('cam-hz').textContent = cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
+}
+
+function renderStatus() {
+  const st = S.status;
+  const rec = st.recorder;
+  if (rec) {
+    const on = rec.recording;
+    badge('b-rec', on ? 'REC' : 'REC OFF', on ? 'rec' : 'idle');
+    for (const k of ['camera', 'mavlink']) {
+      const r = rec.kinds[k]; const el = $(`r-${k}`);
+      el.textContent = r.running ? `${r.state}${r.file ? ` · ${r.file}` : ''}` : (r.error ? r.error : r.result || r.state);
+      el.className = `st ${r.state === 'recording' ? 'on' : ''} ${r.error && !r.running ? 'err' : ''}`;
+      el.title = (r.tail || []).join('\n');
+    }
+    $('r-auto').checked = rec.auto; $('r-after').textContent = rec.stop_after_disarm_s;
+    $('r-session').textContent = rec.session ? rec.session.split('/').pop() : '--';
+    $('r-size').textContent = rec.bytes ? `${bytes(rec.bytes)}${rec.bytes_per_s ? ` · ${(rec.bytes_per_s / 1e6).toFixed(0)} MB/s` : ''}` : '--';
+  }
+  const g = st.guard;
+  if (g) {
+    const hits = (g.active || []).length;
+    badge('b-guard', !g.running ? 'GUARD OFF' : hits ? `GUARD ${hits} VIOLATION${hits > 1 ? 'S' : ''}` : 'GUARD OK',
+      !g.running ? 'offline' : hits ? 'armed' : 'running');
+    $('g-meta').textContent = g.running ? `${g.samples} samples · ${fmt(g.eval_ms, 0)} ms/eval${g.age !== null ? ` · ${fmt(g.age, 0)} s ago` : ''}` : (g.error || 'stopped');
+    if (g.rules && g.rules.length) {
+      $('g-rules').innerHTML = g.rules.map((r) => {
+        const cls = r.evaluated === false ? 'na' : r.violated_now ? 'hit' : '';
+        const why = r.evaluated === false ? 'no data' : `${r.violation_count || 0}`;
+        return `<li class="${cls}" title="${esc(r.tag || 'not evaluated: no telemetry for it')}"><i></i><b>${esc(r.text)}</b><span class="cnt">${why}</span></li>`;
+      }).join('');
+    }
+    $('g-enforce').textContent = g.enforcement === 'advisory'
+      ? 'Advisory: vsa_guard reports, it sends nothing to PX4. Taking control will be a separate, explicitly enabled path (decision record, SITL tests, sign-off).'
+      : `Enforcement: ${g.enforcement}`;
+  }
+  const cam = st.camera;
+  if (cam) $('c-preview').checked = cam.preview_on;
+  renderSlam(st.slam);
+  renderStaged(st.mission);
+}
+
+function renderSystem() {
+  const s = S.system; if (!s || s.cpu_pct === undefined) return;
+  setVal('s-cpu', fmt(s.cpu_pct, 0, '%'), s.cpu_pct > 85 ? 'warnv' : '');
+  setVal('s-gpu', fmt(s.gpu_pct, 0, '%'));
+  setVal('s-mem', fmt(s.mem_pct, 0, '%'), s.mem_pct > 90 ? 'bad' : '');
+  setVal('s-temp', fmt(s.temp_max, 0, ' °C'), s.temp_max > 85 ? 'bad' : s.temp_max > 75 ? 'warnv' : '');
+  setVal('s-power', fmt(s.power_w, 1, ' W'));
+  setVal('s-disk', `${fmt(s.disk_free_gb, 0, ' GB')} · ${fmt(s.record_minutes_left, 0)} min`, s.record_minutes_left < 15 ? 'bad' : '');
+  $('r-disk').textContent = `${fmt(s.record_minutes_left, 0)} min`;
+  const w = s.wifi || {};
+  setVal('s-net', `${w.ssid ? `Wi-Fi ${w.ssid} ` : ''}${w.signal_dbm ? `${w.signal_dbm} dBm` : 'no Wi-Fi'}${s.tailscale_ip ? ` · Tailscale ${s.tailscale_ip}` : ''}`,
+    w.signal_dbm && w.signal_dbm < -75 ? 'warnv' : '');
+  $('s-mode').textContent = `${s.power_mode || ''} · load ${(s.load || []).join(' ')}`;
+  $('s-rates').textContent = Object.entries(S.rates || {}).map(([k, r]) => `${k} ${r}`).join(' · ') || 'no MAVLink';
+}
+
+// ------------------------------------------------------------------ banner: how stale is what we see
+setInterval(() => {
+  const age = (Date.now() - S.lastTick) / 1000;
+  const b = $('banner');
+  let text = '', warn = false;
+  if (!S.connected || age > 3) {
+    text = `No data from the drone for ${dur(age)}. Reconnecting … The drone carries on by itself: recording, the guard and the flight controller do not depend on this page.`;
+  } else if (S.v && S.v.link_ok === false) {
+    text = `The drone computer hears no heartbeat from PX4 (${S.v.hb_age ?? '?'} s). Check TELEM2.`; warn = true;
+  } else if (S.level === 'telemetry' || S.level === 'critical') {
+    text = `Weak link (${S.rtt ?? '?'} ms): sending ${S.level === 'critical' ? 'essential telemetry only' : 'telemetry only'}, video paused.`; warn = true;
+  }
+  b.hidden = !text; b.textContent = text; b.className = warn ? 'warn' : '';
+  $('fl-age').textContent = S.connected ? `updated ${age < 1 ? 'now' : `${age.toFixed(0)} s ago`}` : 'offline';
+  document.body.classList.toggle('offline', !S.connected);
+}, 500);
+
+// ------------------------------------------------------------------ events
+function addEvents(list) {
+  for (const e of list) {
+    if (e.seq && e.seq <= S.lastSeq) continue;
+    if (e.seq) S.lastSeq = e.seq;
+    S.events.push(e);
+  }
+  if (S.events.length > 400) S.events.splice(0, S.events.length - 400);
+  $('events').innerHTML = S.events.slice(-200).reverse().map((e) =>
+    `<li class="${esc(e.level)}"><span>${hhmmss(e.t)}</span><span class="src">${esc(e.source)}</span><span>${esc(e.text)}</span></li>`).join('');
+  $('ev-meta').textContent = `${S.events.length}`;
+  if (list.some((e) => ['recorder', 'aeroslam', 'missions'].includes(e.source))) { loadSessions(); }
+}
+
+// ------------------------------------------------------------------ map (local north/east, no tiles needed)
+function drawMap() {
+  const c = $('map'); const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight; if (!W) return;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const mis = S.status.mission;
+  const real = S.track.map((p) => [p[1], p[2]]);
+  const o = real.length ? real[0] : [0, 0];
+  const realRel = real.map(([n, e]) => [n - o[0], e - o[1]]);
+  const plan = mis && mis.route_ne ? mis.route_ne.map((p) => [p[0], p[1]]) : [];
+  const sim = (S.simTrack || []).map((p) => [p[1], p[2]]);
+  const all = [...realRel, ...plan, ...sim, [0, 0]];
+  let minN = Math.min(...all.map((p) => p[0])), maxN = Math.max(...all.map((p) => p[0]));
+  let minE = Math.min(...all.map((p) => p[1])), maxE = Math.max(...all.map((p) => p[1]));
+  const span = Math.max(maxN - minN, maxE - minE, 4) * 1.15;
+  const cn = (minN + maxN) / 2, ce = (minE + maxE) / 2;
+  const sc = Math.min(W, H) / span;
+  const X = (e) => W / 2 + (e - ce) * sc, Y = (n) => H / 2 - (n - cn) * sc;
+  // grid
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => s * sc > 50) || 1000;
+  g.strokeStyle = css('--border'); g.lineWidth = 1; g.beginPath();
+  for (let e = Math.floor((ce - W / 2 / sc) / step) * step; e < ce + W / 2 / sc; e += step) { g.moveTo(X(e), 0); g.lineTo(X(e), H); }
+  for (let n = Math.floor((cn - H / 2 / sc) / step) * step; n < cn + H / 2 / sc; n += step) { g.moveTo(0, Y(n)); g.lineTo(W, Y(n)); }
+  g.stroke();
+  g.fillStyle = css('--text-dim'); g.font = '11px sans-serif'; g.fillText(`grid ${step} m`, W - 70, 16); g.fillText('N ↑', 10, 16);
+  const line = (pts, color, width, dash = []) => {
+    if (pts.length < 2) return;
+    g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.beginPath();
+    pts.forEach(([n, e], i) => (i ? g.lineTo(X(e), Y(n)) : g.moveTo(X(e), Y(n)))); g.stroke(); g.setLineDash([]);
+  };
+  line(plan, css('--text-dim'), 1.5, [6, 4]);
+  plan.forEach(([n, e], i) => { g.fillStyle = css('--text-dim'); g.beginPath(); g.arc(X(e), Y(n), 4, 0, 7); g.fill(); g.fillText(`${i + 1}`, X(e) + 6, Y(n) - 6); });
+  line(sim, css('--orange'), 1.5);
+  line(realRel, css('--accent'), 2.5);
+  // home and drone
+  g.strokeStyle = css('--green'); g.lineWidth = 2; g.strokeRect(X(0) - 5, Y(0) - 5, 10, 10);
+  if (realRel.length) {
+    const [n, e] = realRel[realRel.length - 1]; const yaw = ((S.v.yaw || 0) * Math.PI) / 180;
+    g.save(); g.translate(X(e), Y(n)); g.rotate(yaw); g.fillStyle = css('--accent');
+    g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath(); g.fill(); g.restore();
+  }
+  $('m-meta').textContent = realRel.length ? `${realRel.length} points ${S.v.flight_no ? 'since arming' : 'since the console started (not armed yet)'} · north up` : 'no track yet · north up';
+}
+window.addEventListener('resize', () => { drawMap(); drawSpark(); });
+
+function drawSpark() {
+  const c = $('spark'); const dpr = window.devicePixelRatio || 1; const W = c.clientWidth, H = c.clientHeight; if (!W) return;
+  c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const h = S.history.filter((x) => x[1] !== null && x[1] !== undefined);
+  if (h.length < 2) return;
+  const t0 = h[0][0], t1 = h[h.length - 1][0];
+  const plot = (idx, color) => {
+    const vals = h.map((x) => x[idx] ?? 0); const lo = Math.min(...vals, 0), hi = Math.max(...vals, 1);
+    g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
+    h.forEach((x, i) => { const px = ((x[0] - t0) / Math.max(t1 - t0, 1)) * W, py = H - 3 - ((vals[i] - lo) / (hi - lo)) * (H - 6); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    g.stroke();
+  };
+  plot(1, css('--accent')); plot(2, css('--green'));
+  g.fillStyle = css('--text-dim'); g.font = '10px sans-serif'; g.fillText('alt', 2, 10); g.fillStyle = css('--green'); g.fillText('speed', 22, 10);
+}
+
+// ------------------------------------------------------------------ AeroSLAM
+function renderSlam(sl) {
+  if (!sl) return;
+  $('sl-meta').textContent = sl.ready ? (sl.running ? 'running' : 'ready') : 'not set up';
+  const cur = sl.current;
+  $('sl-current').innerHTML = !sl.ready ? `<p class="warn-text small">${esc(sl.why)}</p>` : cur ? `
+    <div class="job ${cur.kind === 'upload' ? 'uploading' : ''}"><div class="job-head"><div class="job-title"><b>${esc(cur.kind)}</b><span class="dim">${esc(cur.session)}</span></div>
+    <button class="btn btn-sm" data-cmd="slam/cancel" type="button">Cancel</button></div>
+    <div class="bar"><i style="width:${cur.progress || 2}%"></i></div><span class="small dim">${esc(cur.step || '')} ${esc(cur.message || '')}</span></div>` : '';
+  $('sl-jobs').innerHTML = (sl.jobs || []).filter((j) => j !== cur && j.state !== 'running').slice(0, 6).map((j) => `
+    <div class="item"><div class="row spread"><span class="t">${esc(j.kind)} · ${esc(j.session)}</span><span class="${j.state === 'done' ? '' : 'error'}">${esc(j.state)}</span></div>
+    <div class="acts">${j.viewer ? `<a class="btn btn-sm btn-primary" href="${esc(j.viewer)}" target="_blank" rel="noopener">3D viewer</a>` : ''}
+    ${j.result_url ? `<a class="btn btn-sm btn-primary" href="${esc(j.result_url)}" target="_blank" rel="noopener">map online</a>` : ''}
+    ${j.stats && j.stats.tracking ? `<span class="dim">tracking ${esc(JSON.stringify(j.stats.tracking)).slice(0, 60)}</span>` : ''}</div></div>`).join('');
+}
+
+// ------------------------------------------------------------------ sessions and flight reports
+let sesTimer = null;
+async function loadSessions() {
+  clearTimeout(sesTimer);
+  if (S.level === 'critical') { sesTimer = setTimeout(loadSessions, 30000); return; }
+  try {
+    const list = await get('sessions?limit=12');
+    $('ses-list').innerHTML = list.length ? list.map((s) => `
+      <div class="item"><div class="row spread"><span class="t">${esc(s.name)}</span><span class="dim">${bytes(s.bytes)}${s.recording.length ? ' · <b class="error">recording</b>' : ''}</span></div>
+      <span class="dim">${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}</span>
+      <div class="acts">
+        <button class="btn btn-sm" type="button" data-ses="process" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>AeroSLAM</button>
+        <button class="btn btn-sm" type="button" data-ses="upload" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Upload map</button>
+        <button class="btn btn-sm" type="button" data-ses="compare" data-name="${esc(s.name)}" ${s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Flight report</button>
+        ${s.report ? `<button class="btn btn-sm linkish" type="button" data-ses="report" data-name="${esc(s.name)}">open report</button>` : ''}
+      </div></div>`).join('') : '<span class="dim">No sessions yet.</span>';
+  } catch (e) { /* shown as an event */ }
+  sesTimer = setTimeout(loadSessions, S.level === 'full' ? 15000 : 30000);
+}
+$('ses-refresh').onclick = loadSessions;
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ses]'); if (!b) return;
+  const name = b.dataset.name, act = b.dataset.ses;
+  if (act === 'process' || act === 'upload') {
+    const force = S.status.recorder && S.status.recorder.recording
+      ? confirm('A recording is running. Run AeroSLAM anyway? It will compete with the recorder for CPU.') : false;
+    if (S.status.recorder && S.status.recorder.recording && !force) return;
+    await cmd(`slam/${act}`, { session: name, force });
+  } else if (act === 'compare') {
+    showReport(await cmd(`sessions/${encodeURIComponent(name)}/compare`, {}));
+  } else if (act === 'report') {
+    showReport(await get(`reports/${encodeURIComponent(name)}`));
+  } else if (act === 'refly') {
+    showReport(await cmd(`reports/${encodeURIComponent(name)}/refly`));
+  } else if (act === 'refresh') {
+    showReport(await cmd(`reports/${encodeURIComponent(name)}/refresh`));
+  }
+});
+
+function cmpTable(rows, a = 'sim', b = 'real') {
+  return `<table class="cmp"><tr><th></th><th>${a}</th><th>${b}</th><th>Δ</th></tr>${rows.map((r) =>
+    `<tr><td>${esc(r.field)}</td><td>${r.sim ?? '--'}</td><td>${r.real ?? '--'}</td><td>${r.delta ?? ''}${r.delta_pct !== undefined && r.delta_pct !== null ? ` (${r.delta_pct}%)` : ''}</td></tr>`).join('')}</table>`;
+}
+function showReport(rep) {
+  S.simTrack = rep.sim_track || [];
+  if (rep.real && rep.real.track) { S.track = rep.real.track.map((p) => [p[0], p[1], p[2], p[3]]); S.flightNo = -1; }
+  drawMap();
+  const s = rep.real.summary;
+  const te = rep.track_error;
+  $('report').innerHTML = `<div class="item"><div class="row spread"><span class="t">Flight report · ${esc(rep.session)}</span>
+    <button class="btn btn-sm linkish" type="button" onclick="this.closest('.item').remove()">close</button></div>
+    <span class="dim">${rep.mission ? `mission: ${esc(rep.mission.name)}` : 'no mission staged for this flight: summary only'}</span>
+    ${rep.sim_vs_real ? cmpTable(rep.sim_vs_real) : `<table class="cmp">${Object.entries(s).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v ?? '--'}</td></tr>`).join('')}</table>`}
+    ${te && te.points ? `<span class="small">track vs simulation: median ${te.median_m} m, 95% ${te.p95_m} m, max ${te.max_m} m</span>` : ''}
+    ${rep.refly ? `<span class="small">re-fly in simulator: run ${esc(rep.refly.run_id)} · ${esc(rep.refly.status)}</span>` : ''}
+    ${rep.refly_vs_real ? cmpTable(rep.refly_vs_real, 're-fly', 'real') : ''}
+    <div class="acts">${rep.mission ? `<button class="btn btn-sm" type="button" data-ses="refly" data-name="${esc(rep.session)}">Re-fly in simulator</button>` : ''}
+    ${rep.refly ? `<button class="btn btn-sm" type="button" data-ses="refresh" data-name="${esc(rep.session)}">Refresh re-fly</button>` : ''}</div>
+    <span class="dim small">Saved on the drone in ~/Flight_Data/console/reports/${esc(rep.session)}.json: the sim-vs-real record for tuning the simulator.</span></div>`;
+}
+
+// ------------------------------------------------------------------ missions (sim -> real)
+function renderStaged(m) {
+  const el = $('mi-staged'), a = $('mi-plan');
+  if (!m) { el.innerHTML = '<span class="dim">No mission staged. Load a simulator run or a .plan below.</span>'; a.hidden = true; S.simTrack = S.simTrack || []; return; }
+  const sum = m.summary || {};
+  el.innerHTML = `<div class="row spread"><span class="t">${esc(m.name)}</span><span class="dim">${(m.waypoints || []).length} waypoints</span></div>
+    <span class="dim">${m.source && m.source.kind === 'sim_run' ? `simulator run ${esc(m.source.run_id)}` : 'imported .plan'}${sum.flightTimeS ? ` · simulated ${dur(sum.flightTimeS)}, ${fmt(sum.distanceFlownM, 0)} m, ${fmt(sum.energyUsedWh, 1)} Wh` : ''}</span>`;
+  a.hidden = false; a.href = `/api/missions/${encodeURIComponent(m.id)}/plan`;
+  $('mi-meta').textContent = 'staged for the next flight';
+  if (S.stagedId !== m.id) { S.stagedId = m.id; get(`missions/${encodeURIComponent(m.id)}`).then((full) => { S.simTrack = full.sim_track || []; drawMap(); }).catch(() => {}); }
+}
+async function loadMissions() {
+  try {
+    const d = await get('missions');
+    $('mi-list').innerHTML = d.missions.map((m) => `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}</span>
+      <span class="dim">${m.waypoints} wp</span></div><div class="acts">
+      <button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" ${d.staged === m.id ? 'disabled' : ''}>${d.staged === m.id ? 'staged' : 'Stage'}</button>
+      <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download>.plan</a></div></div>`).join('') || '<span class="dim">None saved.</span>';
+    S.simKey = d.sim_key; S.keyFile = d.key_file;
+  } catch (e) { /* event shown */ }
+}
+$('mi-sim').addEventListener('toggle', async (e) => {
+  if (!e.target.open) return;
+  const el = $('mi-runs');
+  if (S.simKey === false) { el.innerHTML = `<span class="warn-text small">No simulator API key on the drone. Put it in <code>${esc(S.keyFile)}</code> (mode 600).</span>`; return; }
+  el.innerHTML = '<span class="dim">Loading …</span>';
+  try {
+    const runs = await get('sim/runs?limit=25');
+    el.innerHTML = runs.length ? runs.map((r) => `<div class="item"><div class="row spread"><span class="t">${esc(r.name || r.id)}</span>
+      <span class="dim">${r.summary ? `${dur(r.summary.flightTimeS)} · ${fmt(r.summary.distanceFlownM, 0)} m` : esc(r.status)}</span></div>
+      <div class="acts"><button class="btn btn-sm btn-primary" type="button" data-mis="sim" data-id="${esc(r.id)}">Use as next mission</button></div></div>`).join('')
+      : '<span class="dim">No completed runs.</span>';
+  } catch (err) { el.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-mis]'); if (!b) return;
+  b.disabled = true;
+  try {
+    if (b.dataset.mis === 'sim') { const m = await cmd('missions/from-sim', { run_id: b.dataset.id }); await cmd(`missions/${encodeURIComponent(m.id)}/stage`); }
+    if (b.dataset.mis === 'stage') await cmd(`missions/${encodeURIComponent(b.dataset.id)}/stage`);
+    loadMissions();
+  } finally { b.disabled = false; }
+});
+$('mi-file').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const m = await cmd('missions/import', { text: await f.text(), name: f.name.replace(/\.plan$/, '') });
+  await cmd(`missions/${encodeURIComponent(m.id)}/stage`); loadMissions(); e.target.value = '';
+};
+
+// ------------------------------------------------------------------ start
+try { setStreams(JSON.parse(localStorage.getItem('streams') || '["depth"]')); } catch (e) { setStreams(['depth']); }
+connect();
+drawMap();

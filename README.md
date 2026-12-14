@@ -1,0 +1,98 @@
+# flight_console
+
+The drone-side web console of the AeroMosaix flight autonomy stack: one page, served by the drone
+computer, to operate and monitor the whole stack from a laptop or phone on the local network or
+Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
+
+| | |
+|---|---|
+| **Layer** | operations (runs and watches layers 1–3; replaces their terminals) |
+| **Runs on** | the drone computer (holybro-nx, JetPack 7.2), uv `.venv`, Python 3.12 |
+| **Design** | [ADR 0001](docs/decisions/0001-console-architecture.md): what is on the page and why, the link levels, the safety limits |
+| **Status** | 0.1, tested on the bench (2026-12-14): real PX4 on TELEM2, RealSense D415, fake PX4 for arming |
+
+## What it does
+
+- **Flight controller:** reads PX4's MAVLink from TELEM2 **read-only** (the port is opened
+  `O_RDONLY`) and passes an unchanged copy to flight_recorder and vsa_guard over local UDP. Shows
+  mode, arming, altitude, speeds, attitude, battery, GPS, range sensor, EKF health, heartbeat
+  age, packet loss and PX4's own messages.
+- **Recorder** (flight_recorder): camera and MAVLink recorders, started and stopped together or
+  separately; optionally on arming, stopped a set time after disarming. Each recording gets its
+  own session folder.
+- **Guard** (vsa_guard): the rules, live: evaluated, violated now, count. Advisory only.
+- **Camera:** colour, depth or infrared preview from the recorder's own ROS 2 topics; a preview
+  camera when nothing records.
+- **Map:** the flight's track, the staged mission and its simulated track, in local metres (no map
+  tiles, works offline).
+- **AeroSLAM:** processes finished sessions on the drone (and uploads them to the map service),
+  with progress and a link to the 3D viewer.
+- **Missions:** simulator runs → staged mission → QGroundControl `.plan`; after the flight a
+  report of real against simulated, and a re-fly in the simulator.
+- **Drone computer:** CPU, GPU, memory, temperatures, input power, power mode, disk minutes left,
+  Wi-Fi signal, Tailscale.
+
+When the link gets worse the console sends less: video first, then the rate of telemetry, down to
+essential telemetry once a second (ADR 0001 §4). Nothing on the drone depends on the page: when
+the link drops, recording and guarding continue, and the page catches up when it reconnects.
+
+**Never sends to the flight controller.** Uploading the staged mission to PX4 and letting the
+guard take control are not in the console; each needs a decision record, SITL tests and sign-off.
+
+## Use
+
+```bash
+scripts/setup.sh                       # .venv (uv)
+.venv/bin/flight-console               # http://<drone>:8080, e.g. http://holybro-nx:8080 or the Tailscale IP
+scripts/install_service.sh             # or: run at boot as a systemd user service
+```
+
+The page answers loopback, private LANs and Tailscale only (`server.allow_networks`).
+Configuration: [`config/console.yaml`](config/console.yaml). It expects the sibling components in
+`~/Flight_Autonomy` with their environments: `flight_recorder/.venv`, `vsa_guard/.venv`,
+`aeroslam/.venv` (AeroSLAM: `uv venv --python 3.12 .venv && uv pip install -e '.[viz]'`), and ROS 2
+Jazzy with the `~/ros2_ws` overlay for the camera.
+
+- **Simulator runs:** put an API key of sim.aeromosaix.cloud in `~/.config/aeromosaix/sim_api_key`
+  (one line, `chmod 600`).
+- **Bench and SITL:** `flight-console --fc-source udp:14600` reads MAVLink from a UDP port
+  instead of TELEM2 (PX4 SITL, a replay).
+- **Only one reader of TELEM2:** while the console runs, start recordings from the console (or
+  run `flight-recorder mavlink --mavlink udpin:127.0.0.1:14560` by hand), not on `/dev/ttyTHS1`.
+
+## Design
+
+| file | role |
+|---|---|
+| `src/flight_console/fc_link.py` | TELEM2 read-only, MAVLink parse, UDP fan-out |
+| `vehicle.py` | live vehicle state, rates, loss, track since arming, 1 Hz history |
+| `recorder_ctl.py` | flight_recorder camera / MAVLink processes, auto-record on arming |
+| `guard.py` | `vsa-guard monitor --jsonl`, restarted at each arming |
+| `camera.py`, `ros/preview_bridge.py` | preview camera and the ROS 2 → JPEG bridge (system Python) |
+| `slam.py`, `sessions.py` | AeroSLAM jobs on sessions; session list |
+| `missions.py` | simulator API, staged missions, `.plan` export, flight reports, re-fly |
+| `system.py` | drone computer health |
+| `link.py`, `app.py` | per-browser link levels; HTTP API and WebSocket |
+| `static/` | the page (vanilla JS, no CDN; style from slam.aeromosaix.cloud) |
+
+Console state lives in `~/Flight_Data/console/` (events, missions, reports, AeroSLAM jobs); it adds
+no files to session folders.
+
+## Measured (holybro-nx, 2026-12-14)
+
+| | |
+|---|---|
+| TELEM2 through the console into the recorder | 348 messages/s, HIGHRES_IMU 50 Hz (as read directly); AeroSLAM recording check all OK, depth 29.8 Hz |
+| per browser, by link level | full 142 kB/s (telemetry 10 Hz, video 9 fps) · reduced 14 kB/s · telemetry 3.5 kB/s · critical 0.5 kB/s |
+| through a degrading link (proxy: 300 ms / 30 kB/s, then 1.2 s / 4 kB/s, then good) | down to reduced → telemetry → critical within seconds, telemetry kept flowing; back to full in 11 s |
+| auto-record on arming | MAVLink recording 1 s after arming; camera 7–13 s (preview hand-over + camera start) |
+| AeroSLAM on a 20 s session on the drone | 2 min 15 s, 100 % tracked, 123 ms/frame |
+
+## Status and next steps
+
+- The camera starts several seconds after arming (one program owns the RealSense; the recorder's
+  launch takes ~7 s). Start the recording before arming when the take-off matters; a recorder that
+  keeps the camera open and only pauses/resumes would remove the gap (flight_recorder change).
+- AeroSLAM runs after the flight; a live AeroSLAM view needs a ROS 2 node (ADR 0001 §6).
+- Not yet: login (the page trusts the LAN and Tailscale), mission upload to PX4 and guard
+  enforcement (both need their own decision records and sign-off).

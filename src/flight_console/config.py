@@ -1,0 +1,88 @@
+"""Configuration: config/console.yaml, with ~ expanded. Every key has a default here."""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = REPO / "config" / "console.yaml"
+
+DEFAULTS: dict = {
+    "server": {
+        "host": "0.0.0.0",
+        "port": 8080,
+        # loopback, private LANs, Tailscale (IPv4 CGNAT range and its IPv6 ULA prefix)
+        "allow_networks": ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
+                           "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+                           "fd7a:115c:a1e0::/48", "fe80::/10"],
+    },
+    "fc": {
+        "source": "/dev/ttyTHS1",   # serial device (opened read-only), or udp:<port> for SITL/replay
+        "baud": 921600,
+        "forward": {"recorder": 14560, "vsa_guard": 14551},
+        "extra_forward": [],        # ["host:port", ...] one-way copies, e.g. a listening GCS
+    },
+    "paths": {
+        "workspace": "~/Flight_Autonomy",
+        "flight_data": "~/Flight_Data",
+    },
+    "recorder": {
+        "auto_record_on_arm": True,
+        "stop_after_disarm_s": 10,
+    },
+    "vsa_guard": {
+        "autostart": True,
+        "rules": None,              # None: vsa_guard's config/rules.yaml
+        "restart_on_arm": True,     # evaluate each flight from its start
+    },
+    "camera": {
+        "bridge_port": 14590,
+        "preview_fps": 10,
+        "preview_profile": "640x360x15",
+        "ros_setup": ["/opt/ros/jazzy/setup.bash", "~/ros2_ws/install/setup.bash"],
+    },
+    "aeroslam": {
+        "python": "~/Flight_Autonomy/aeroslam/.venv/bin/python",
+        "upload_url": "https://slam.aeromosaix.cloud",
+    },
+    "missions": {
+        "sim_url": "https://sim.aeromosaix.cloud",
+        "sim_api_key_file": "~/.config/aeromosaix/sim_api_key",
+    },
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+class Config(dict):
+    def path(self, section: str, key: str) -> Path:
+        return Path(str(self[section][key])).expanduser()
+
+    @property
+    def workspace(self) -> Path:
+        return self.path("paths", "workspace")
+
+    @property
+    def flight_data(self) -> Path:
+        return self.path("paths", "flight_data")
+
+    @property
+    def state_dir(self) -> Path:
+        d = self.flight_data / "console"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+
+def load(path: str | Path | None = None, overrides: dict | None = None) -> Config:
+    data: dict = {}
+    p = Path(path) if path else DEFAULT_CONFIG
+    if p.exists():
+        data = yaml.safe_load(p.read_text()) or {}
+    return Config(_merge(_merge(DEFAULTS, data), overrides or {}))

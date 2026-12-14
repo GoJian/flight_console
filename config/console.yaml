@@ -1,0 +1,35 @@
+# flight_console configuration (flight-console --config config/console.yaml).
+# Values shown are the built-in defaults (src/flight_console/config.py).
+server:
+  host: 0.0.0.0                 # all interfaces; only the networks below are answered
+  port: 8080
+  allow_networks: [127.0.0.0/8, "::1/128", 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+                   169.254.0.0/16, 100.64.0.0/10, "fd7a:115c:a1e0::/48", "fe80::/10"]   # LAN + Tailscale
+fc:
+  source: /dev/ttyTHS1          # PX4 TELEM2, opened read-only (ADR 0001 §2); udp:<port> for SITL/replay
+  baud: 921600
+  forward:                      # one-way copies of every packet to local listeners
+    recorder: 14560             # flight-recorder mavlink --mavlink udpin:127.0.0.1:14560
+    vsa_guard: 14551            # vsa-guard monitor (its default)
+  extra_forward: []             # ["192.168.1.50:14550"]: a ground station that only listens
+paths:
+  workspace: ~/Flight_Autonomy
+  flight_data: ~/Flight_Data
+recorder:
+  auto_record_on_arm: true      # start camera + MAVLink recording when PX4 arms
+  stop_after_disarm_s: 10       # ... and stop them this long after it disarms
+vsa_guard:
+  autostart: true
+  rules: null                   # null: vsa_guard/config/rules.yaml
+  restart_on_arm: true          # evaluate each flight from its start
+camera:
+  bridge_port: 14590
+  preview_fps: 10               # upper bound; each browser gets what its link allows
+  preview_profile: 640x360x15   # preview camera when nothing records (the recorder uses its own)
+  ros_setup: [/opt/ros/jazzy/setup.bash, ~/ros2_ws/install/setup.bash]
+aeroslam:
+  python: ~/Flight_Autonomy/aeroslam/.venv/bin/python
+  upload_url: https://slam.aeromosaix.cloud
+missions:
+  sim_url: https://sim.aeromosaix.cloud
+  sim_api_key_file: ~/.config/aeromosaix/sim_api_key    # one line, mode 600; never in git

@@ -1,0 +1,105 @@
+import os
+import socket
+import time
+
+from conftest import free_udp_port, parse
+
+from flight_console.events import EventLog
+from flight_console.fc_link import FcLink, open_serial_readonly
+from flight_console.link import LinkState, level_for
+from flight_console.vehicle import Vehicle
+
+
+def test_vehicle_state_arming_track_and_events(px4):
+    ev = EventLog()
+    v = Vehicle(ev, track_hz=100)
+    arms = []
+    v.arm_listeners.append(arms.append)
+    t = 1000.0
+    msgs = parse([px4.heartbeat(False), px4.sys_status(16100, 250), px4.position(10, 0, 0, 0)])
+    for m in msgs:
+        v.feed(m, t)
+    assert v.snapshot()["armed"] is False and v.snapshot()["bat_v"] == 16.1 and v.snapshot()["bat_a"] == 2.5
+    for i, m in enumerate(parse([px4.heartbeat(True)] + [px4.position(20 + i, i, 0, -3.0) for i in range(5)]
+                                + [px4.statustext("Preflight Fail: test")])):
+        v.feed(m, t + 1 + i * 0.1)
+    time.sleep(0.2)                                  # listeners run on their own thread
+    s = v.snapshot()
+    assert arms == [True] and s["armed"] and v.flight_no == 1
+    assert s["alt"] == 3.0 and s["mode"] == "POSCTL"
+    assert len(v.track_since(0)) == 5                # track restarted at arming
+    texts = [e["text"] for e in ev.since(0)]
+    assert "armed" in texts and "Preflight Fail: test" in texts
+    assert s["loss_pct"] == 0.0
+    assert v.snapshot(essential_only=True).keys() >= {"mode", "armed", "alt", "bat_v", "link_ok"}
+
+
+def test_fc_link_udp_source_fans_out_unchanged(px4):
+    src, out1, out2 = free_udp_port(), free_udp_port(), free_udp_port()
+    rx = []
+    for port in (out1, out2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", port))
+        s.settimeout(2)
+        rx.append(s)
+    v = Vehicle()
+    link = FcLink(f"udp:{src}", 921600, [("127.0.0.1", out1), ("127.0.0.1", out2)], v)
+    link.start()
+    time.sleep(0.3)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    pkt = px4.heartbeat(False)
+    tx.sendto(pkt, ("127.0.0.1", src))
+    try:
+        assert [r.recv(1000) for r in rx] == [pkt, pkt]   # byte-identical copies
+        assert v.snapshot()["mode"] == "POSCTL"
+    finally:
+        link.stop()
+
+
+def test_serial_is_opened_read_only(tmp_path):
+    """The flight-controller port is opened O_RDONLY: writing to that descriptor must fail."""
+    master, slave = os.openpty()
+    fd = open_serial_readonly(os.ttyname(slave), 921600)
+    try:
+        try:
+            os.write(fd, b"x")
+            wrote = True
+        except OSError:
+            wrote = False
+        assert not wrote
+    finally:
+        os.close(fd)
+        os.close(master)
+        os.close(slave)
+
+
+def test_link_levels_down_at_once_up_slowly(monkeypatch):
+    assert level_for(50, 0) == "full" and level_for(400, 0) == "reduced"
+    assert level_for(1000, 0) == "telemetry" and level_for(3000, 0) == "critical"
+    assert level_for(50, 3.0) == "reduced"           # camera frames not acknowledged
+    clock = [0.0]
+    monkeypatch.setattr("flight_console.link.time.monotonic", lambda: clock[0])
+    ls = LinkState()
+    assert ls.update() == "reduced"                  # nothing measured: keep the start level
+    ls._sample(1500)
+    assert ls.update() == "telemetry"                # worse: at once
+    for _ in range(20):
+        ls._sample(20)
+    assert ls.update() == "telemetry"                # better: only after holding
+    clock[0] += 5.1
+    assert ls.update() == "reduced"
+    clock[0] += 5.1
+    assert ls.update() == "full"
+    ls.pinned = "critical"
+    assert ls.update() == "critical"
+
+
+def test_unanswered_pings_count_as_slow(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("flight_console.link.time.monotonic", lambda: clock[0])
+    ls = LinkState()
+    ls.next_ping()
+    clock[0] += 3.5
+    ls.next_ping()                                   # the first was never answered
+    assert ls.rtt_ms >= 3000 and ls.lost_pings == 1
+    assert ls.update() == "critical"

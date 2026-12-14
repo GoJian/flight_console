@@ -1,0 +1,22 @@
+# environments
+.venv/
+native/build/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# recordings never go into git (they live in ~/Flight_Data)
+data/
+*.db3
+*.bin
+*.bag
+*.mcap
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# console state is in ~/Flight_Data/console
