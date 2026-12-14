@@ -35,33 +35,31 @@
     <section class="panel" aria-labelledby="h-flight">
       <div class="panel-header-row"><h2 id="h-flight">Telemetry</h2><span class="badge" id="fl-age"></span></div>
       <!-- the simulator's Telemetry panel (mission_simulator index.html), with PX4's real values -->
-      <div class="telem-grid" id="flight-grid">
-        <div class="telem-card"><label>Flight Mode</label><span id="t-mode" class="val">--</span></div>
-        <div class="telem-card"><label>Drone Motors</label><span id="t-armed" class="val status-disarmed">OFF</span></div>
-        <div class="telem-card"><label>Altitude (m)</label><span id="t-alt" class="val num">--</span></div>
-        <div class="telem-card"><label>Ground Speed (m/s)</label><span id="t-gspeed" class="val num">--</span></div>
-        <div class="telem-card"><label>Heading (°)</label><span id="t-heading" class="val num">--</span></div>
-        <div class="telem-card"><label title="PX4's throttle output (VFR_HUD)">Throttle (%)</label><span id="t-throttle" class="val num">--</span></div>
-        <div class="telem-card wide"><label>Attitude</label>
+      <div class="telem-grid tl" id="flight-grid">
+        <div class="telem-card"><label>Mode</label><span id="t-mode" class="val">--</span></div>
+        <div class="telem-card"><label>Motors</label><span id="t-armed" class="val status-disarmed">OFF</span></div>
+        <div class="telem-card"><label>Battery</label><span id="t-battery" class="val num">--%</span>
+          <div class="battery-bar"><div id="t-battery-fill" class="fill"></div></div><span id="t-battery-time" class="sub">-- V</span></div>
+        <div class="telem-card"><label>Altitude m</label><span id="t-alt" class="val num">--</span></div>
+        <div class="telem-card"><label>Ground m/s</label><span id="t-gspeed" class="val num">--</span></div>
+        <div class="telem-card"><label>Vertical m/s</label><span id="t-vz" class="val num">--</span></div>
+        <div class="telem-card"><label>Heading °</label><span id="t-heading" class="val num">--</span></div>
+        <div class="telem-card"><label title="PX4's throttle output (VFR_HUD)">Throttle %</label><span id="t-throttle" class="val num">--</span></div>
+        <div class="telem-card"><label>GPS fix</label><span id="t-gps" class="val small">--</span></div>
+        <div class="telem-card att"><label>Attitude</label>
           <canvas id="attitude-canvas" width="200" height="200" aria-label="Artificial horizon"></canvas>
-          <span id="t-attitude-vals" class="val small">Roll: --° / Pitch: --° / Yaw: --°</span></div>
-        <div class="telem-card"><label>Battery</label>
-          <div class="battery-bar"><div id="t-battery-fill" class="fill"></div></div>
-          <span id="t-battery" class="val num">--%</span>
-          <span id="t-battery-time" class="val small">-- V</span></div>
-        <div class="telem-card"><label>Vertical Speed (m/s)</label><span id="t-vz" class="val num">--</span></div>
-        <div class="telem-card"><label>GPS Location</label><span id="t-pos" class="val small">---, ---</span></div>
-        <div class="telem-card"><label>GPS Fix</label><span id="t-gps" class="val num">--</span></div>
-        <div class="telem-card"><label>Estimator (EKF)</label><span id="t-ekf" class="val small">--</span></div>
+          <span id="t-attitude-vals" class="sub">R --° P --° Y --°</span></div>
+        <div class="telem-card"><label>Position</label><span id="t-pos" class="val small pos">---</span></div>
+        <div class="telem-card"><label title="Estimator (EKF)">EKF</label><span id="t-ekf" class="val small">--</span></div>
         <div class="telem-card"><label>Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
         <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
-        <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
+        <div class="telem-card span2"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
-      <div class="row mt">
+      <div class="row mt armrow">
         <button class="btn btn-sm gated" type="button" disabled
           title="Arming sends a command to PX4. Proposed in flight_console ADR 0002 (confirmation step, checks, SITL tests); not enabled until signed off.">Arm … (not enabled)</button>
-        <span class="note m0">Arm with the RC transmitter or QGroundControl.</span>
+        <span class="note m0">Arm with RC or QGroundControl.</span>
       </div>
       <p class="note" id="v-unhealthy"></p>
     </section>

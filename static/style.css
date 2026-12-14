@@ -310,7 +310,7 @@ select.mini { font: 12px inherit; font-family: inherit; color: var(--text); back
 table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 table.cmp th, table.cmp td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
-.spark { width: 100%; height: 64px; display: block; margin-top: 8px; }
+.spark { width: 100%; height: 50px; display: block; margin-top: 8px; }
 .gated { opacity: 0.55; }
 .m0 { margin: 0; }
 
@@ -607,3 +607,18 @@ a.btn { text-decoration: none; }
 .mb { margin-bottom: 8px; }
 .mislist .item .row.spread { flex-wrap: wrap; row-gap: 2px; }
 .mislist .item .t { white-space: normal; overflow: visible; }
+
+/* compact Telemetry: three columns, attitude three rows tall */
+.telem-grid.tl { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.tl .telem-card { padding: 4px 8px 5px; }
+.tl .telem-card label { font-size: 9.5px; margin-bottom: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl .telem-card .val { font-size: 15px; line-height: 1.25; }
+.tl .telem-card .val.small { font-size: 11.5px; }
+.tl .telem-card .sub { font-size: 10px; margin-top: 0; }
+.tl .val.pos { white-space: pre; line-height: 1.3; }
+.tl .span2 { grid-column: span 2; }
+.tl .att { grid-row: span 3; display: flex; flex-direction: column; align-items: center; }
+.tl .att label { align-self: flex-start; }
+.tl #attitude-canvas { width: 86px; height: 86px; margin: 2px auto; }
+.tl .battery-bar { height: 4px; margin: 2px 0; }
+.armrow { gap: 6px; flex-wrap: nowrap; } .armrow .note { font-size: 11px; white-space: nowrap; }

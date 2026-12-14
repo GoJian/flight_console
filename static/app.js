@@ -219,11 +219,13 @@ function renderTelemetry(v) {
   const fix = v.gps_fix ?? 0, g = $('t-gps');
   g.textContent = v.gps_fix === undefined ? '--' : fix >= 2 ? `${v.sats ?? 0} satellites` : 'NO FIX';
   g.classList.toggle('status-disarmed', v.gps_fix !== undefined && fix < 2);
-  $('t-pos').textContent = v.lat && v.lon && fix >= 2 ? `${v.lat.toFixed(6)}, ${v.lon.toFixed(6)}` : '---, ---';
+  $('t-pos').textContent = v.lat && v.lon && fix >= 2 ? `${v.lat.toFixed(6)}\n${v.lon.toFixed(6)}` : '---';
   const r = v.roll ?? 0, p = v.pitch ?? 0;
   drawAttitude((r * Math.PI) / 180, (p * Math.PI) / 180);
-  $('t-attitude-vals').textContent = `Roll: ${fmt(v.roll, 1)}° / Pitch: ${fmt(v.pitch, 1)}° / Yaw: ${fmt(v.yaw, 1)}°`;
-  setVal('t-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude only') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
+  $('t-attitude-vals').textContent = `R ${fmt(v.roll, 0)}° P ${fmt(v.pitch, 0)}° Y ${fmt(v.yaw, 0)}°`;
+  $('t-attitude-vals').title = `Roll ${fmt(v.roll, 1)}°, pitch ${fmt(v.pitch, 1)}°, yaw ${fmt(v.yaw, 1)}°`;
+  setVal('t-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK · position' : 'OK · attitude') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
+  $('t-ekf').title = v.ekf_ok ? (v.ekf_pos ? 'Estimator healthy, with a position solution' : 'Estimator healthy for attitude only (no position solution)') : '';
   setVal('t-hb', v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`, v.link_ok ? '' : 'bad');
   setVal('t-loss', v.loss_pct === null || v.loss_pct === undefined ? '--' : `${fmt(v.loss_pct, 2)} %`, v.loss_pct > 2 ? 'warnv' : '');
   const landed = (v.landed || '').replace('_', ' ').toLowerCase();
