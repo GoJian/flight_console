@@ -9,7 +9,9 @@ const S = {
   level: null, rtt: null, lastTick: 0, connected: false, flightNo: null, streams: [], host: '',
 };
 const fmt = (x, d = 1, unit = '') => (x === null || x === undefined || Number.isNaN(x)) ? '--' : `${Number(x).toFixed(d)}${unit}`;
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// links built from server data: only http(s) or same-site paths (never javascript: and the like)
+const safeUrl = (u) => { try { const x = new URL(String(u), location.href); return ['http:', 'https:'].includes(x.protocol) ? x.href : '#'; } catch (e) { return '#'; } };
 const bytes = (b) => b === null || b === undefined ? '--' : b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e6).toFixed(0)} MB`;
 const hhmmss = (t) => new Date(t * 1000).toLocaleTimeString([], { hour12: false });
 const dur = (s) => s === null || s === undefined ? '--' : s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -355,11 +357,13 @@ function renderSlam(sl) {
   $('sl-current').innerHTML = !sl.ready ? `<p class="warn-text small">${esc(sl.why)}</p>` : cur ? `
     <div class="job ${cur.kind === 'upload' ? 'uploading' : ''}"><div class="job-head"><div class="job-title"><b>${esc(cur.kind)}</b><span class="dim">${esc(cur.session)}</span></div>
     <button class="btn btn-sm" data-cmd="slam/cancel" type="button">Cancel</button></div>
-    <div class="bar"><i style="width:${cur.progress || 2}%"></i></div><span class="small dim">${esc(cur.step || '')} ${esc(cur.message || '')}</span></div>` : '';
+    <div class="bar"><i></i></div><span class="small dim">${esc(cur.step || '')} ${esc(cur.message || '')}</span></div>` : '';
+  const bar = $('sl-current').querySelector('.bar i');   // set through the DOM: CSP forbids style attributes
+  if (bar && cur) bar.style.width = `${Math.max(2, Math.min(100, Number(cur.progress) || 0))}%`;
   $('sl-jobs').innerHTML = (sl.jobs || []).filter((j) => j !== cur && j.state !== 'running').slice(0, 6).map((j) => `
     <div class="item"><div class="row spread"><span class="t">${esc(j.kind)} · ${esc(j.session)}</span><span class="${j.state === 'done' ? '' : 'error'}">${esc(j.state)}</span></div>
-    <div class="acts">${j.viewer ? `<a class="btn btn-sm btn-primary" href="${esc(j.viewer)}" target="_blank" rel="noopener">3D viewer</a>` : ''}
-    ${j.result_url ? `<a class="btn btn-sm btn-primary" href="${esc(j.result_url)}" target="_blank" rel="noopener">map online</a>` : ''}
+    <div class="acts">${j.viewer ? `<a class="btn btn-sm btn-primary" href="${esc(safeUrl(j.viewer))}" target="_blank" rel="noopener">3D viewer</a>` : ''}
+    ${j.result_url ? `<a class="btn btn-sm btn-primary" href="${esc(safeUrl(j.result_url))}" target="_blank" rel="noopener">map online</a>` : ''}
     ${j.stats && j.stats.tracking ? `<span class="dim">tracking ${esc(JSON.stringify(j.stats.tracking)).slice(0, 60)}</span>` : ''}</div></div>`).join('');
 }
 
@@ -372,7 +376,8 @@ async function loadSessions() {
     const list = await get('sessions?limit=12');
     $('ses-list').innerHTML = list.length ? list.map((s) => `
       <div class="item"><div class="row spread"><span class="t">${esc(s.name)}</span><span class="dim">${bytes(s.bytes)}${s.recording.length ? ' · <b class="error">recording</b>' : ''}</span></div>
-      <span class="dim">${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}</span>
+      <span class="dim">${s.camera.length || s.mavlink.length ? `${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}`
+        : s.other ? 'older recording format (not read here)' : 'empty folder'}</span>
       <div class="acts">
         <button class="btn btn-sm" type="button" data-ses="process" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>AeroSLAM</button>
         <button class="btn btn-sm" type="button" data-ses="upload" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Upload map</button>
@@ -383,6 +388,7 @@ async function loadSessions() {
   sesTimer = setTimeout(loadSessions, S.level === 'full' ? 15000 : 30000);
 }
 $('ses-refresh').onclick = loadSessions;
+document.addEventListener('click', (e) => { const x = e.target.closest('[data-close-item]'); if (x) x.closest('.item').remove(); });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-ses]'); if (!b) return;
   const name = b.dataset.name, act = b.dataset.ses;
@@ -404,7 +410,7 @@ document.addEventListener('click', async (e) => {
 
 function cmpTable(rows, a = 'sim', b = 'real') {
   return `<table class="cmp"><tr><th></th><th>${a}</th><th>${b}</th><th>Δ</th></tr>${rows.map((r) =>
-    `<tr><td>${esc(r.field)}</td><td>${r.sim ?? '--'}</td><td>${r.real ?? '--'}</td><td>${r.delta ?? ''}${r.delta_pct !== undefined && r.delta_pct !== null ? ` (${r.delta_pct}%)` : ''}</td></tr>`).join('')}</table>`;
+    `<tr><td>${esc(r.field)}</td><td>${esc(r.sim ?? '--')}</td><td>${esc(r.real ?? '--')}</td><td>${esc(r.delta ?? '')}${r.delta_pct !== undefined && r.delta_pct !== null ? ` (${esc(r.delta_pct)}%)` : ''}</td></tr>`).join('')}</table>`;
 }
 function showReport(rep) {
   S.simTrack = rep.sim_track || [];
@@ -413,10 +419,10 @@ function showReport(rep) {
   const s = rep.real.summary;
   const te = rep.track_error;
   $('report').innerHTML = `<div class="item"><div class="row spread"><span class="t">Flight report · ${esc(rep.session)}</span>
-    <button class="btn btn-sm linkish" type="button" onclick="this.closest('.item').remove()">close</button></div>
+    <button class="btn btn-sm linkish" type="button" data-close-item>close</button></div>
     <span class="dim">${rep.mission ? `mission: ${esc(rep.mission.name)}` : 'no mission staged for this flight: summary only'}</span>
-    ${rep.sim_vs_real ? cmpTable(rep.sim_vs_real) : `<table class="cmp">${Object.entries(s).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v ?? '--'}</td></tr>`).join('')}</table>`}
-    ${te && te.points ? `<span class="small">track vs simulation: median ${te.median_m} m, 95% ${te.p95_m} m, max ${te.max_m} m</span>` : ''}
+    ${rep.sim_vs_real ? cmpTable(rep.sim_vs_real) : `<table class="cmp">${Object.entries(s).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v ?? '--')}</td></tr>`).join('')}</table>`}
+    ${te && te.points ? `<span class="small">track vs simulation: median ${esc(te.median_m)} m, 95% ${esc(te.p95_m)} m, max ${esc(te.max_m)} m</span>` : ''}
     ${rep.refly ? `<span class="small">re-fly in simulator: run ${esc(rep.refly.run_id)} · ${esc(rep.refly.status)}</span>` : ''}
     ${rep.refly_vs_real ? cmpTable(rep.refly_vs_real, 're-fly', 'real') : ''}
     <div class="acts">${rep.mission ? `<button class="btn btn-sm" type="button" data-ses="refly" data-name="${esc(rep.session)}">Re-fly in simulator</button>` : ''}
@@ -439,7 +445,7 @@ async function loadMissions() {
   try {
     const d = await get('missions');
     $('mi-list').innerHTML = d.missions.map((m) => `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}</span>
-      <span class="dim">${m.waypoints} wp</span></div><div class="acts">
+      <span class="dim">${esc(m.waypoints)} wp</span></div><div class="acts">
       <button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" ${d.staged === m.id ? 'disabled' : ''}>${d.staged === m.id ? 'staged' : 'Stage'}</button>
       <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download>.plan</a></div></div>`).join('') || '<span class="dim">None saved.</span>';
     S.simKey = d.sim_key; S.keyFile = d.key_file;

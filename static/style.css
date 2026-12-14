@@ -312,3 +312,4 @@ table.cmp th, table.cmp td { text-align: right; padding: 3px 6px; border-bottom:
 table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
 .spark { width: 100%; height: 46px; display: block; margin-top: 6px; }
 .gated { opacity: 0.55; }
+.m0 { margin: 0; }

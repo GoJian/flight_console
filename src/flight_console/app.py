@@ -98,9 +98,73 @@ def allowed(host: str | None, nets: list) -> bool:
     return any(ip in n for n in nets)
 
 
+# ---- browser security ------------------------------------------------------------------------------
+# The page has no login: it trusts the LAN and Tailscale (allow_networks). These keep other web sites
+# open in the operator's browser from using that trust: DNS rebinding (Host check), cross-site
+# commands and cross-site WebSockets (Origin check), and injected or framed content (headers, CSP).
+MAX_BODY = 8 * 1024 * 1024
+_BASE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), payment=()",
+}
+# the console page: own files only, no inline script, no style attributes
+_CSP_CONSOLE = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+                "connect-src 'self' ws://{host} wss://{host}; object-src 'none'; base-uri 'none'; "
+                "form-action 'self'; frame-ancestors 'none'")
+# AeroSLAM's 3D viewer (made by aeroslam): inline module script, three.js from jsdelivr, web workers
+_CSP_VIEWER = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; "
+               "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+               "connect-src 'self' https://cdn.jsdelivr.net; worker-src 'self' blob:; object-src 'none'; "
+               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def _host_names(cfg) -> set:
+    import socket
+    h = socket.gethostname().lower()
+    return {"localhost", h, f"{h}.local"} | {x.lower() for x in cfg["server"].get("allowed_hosts") or []}
+
+
+def host_ok(host_header: str | None, names: set) -> bool:
+    """The Host the browser asked for is this drone: a known name, its Tailscale name, or an IP address.
+    (A rebinding attack arrives with the attacker's domain name here.)"""
+    if not host_header:
+        return False
+    h = host_header.strip().lower()
+    if h.startswith("["):                                  # [IPv6]:port
+        h = h[1:h.find("]")] if "]" in h else ""
+    elif h.count(":") == 1:
+        h = h.rsplit(":", 1)[0]
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    h = h.rstrip(".")
+    if h in names:
+        return True
+    first, _, rest = h.partition(".")                      # <hostname>.<tailnet>.ts.net (MagicDNS)
+    return first in names and rest.endswith(".ts.net") and rest.count(".") == 2
+
+
+def origin_ok(origin: str | None, host_header: str | None, fetch_site: str | None) -> bool:
+    """Same-origin or not a browser. Browsers send Origin on POSTs and WebSockets; a page on
+    another site sends its own origin (or "null"), which never matches our Host."""
+    if fetch_site and fetch_site.lower() == "cross-site":
+        return False
+    if origin is None:
+        return True                                        # curl, scripts on the LAN
+    from urllib.parse import urlsplit
+    o = urlsplit(origin)
+    return o.scheme in ("http", "https") and bool(host_header) and o.netloc.lower() == host_header.strip().lower()
+
+
 def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
     cfg = console.cfg
     nets = _networks(cfg)
+    names = _host_names(cfg)
     app = FastAPI(title="AeroMosaix Flight Console", docs_url="/api/docs", redoc_url=None)
     app.add_middleware(GZipMiddleware, minimum_size=800)
     done_cmds: OrderedDict = OrderedDict()
@@ -119,10 +183,23 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         host = request.client.host if request.client else None
         if not allowed(host, nets):
             return JSONResponse({"error": "not allowed from this network"}, status_code=403)
+        hh = request.headers.get("host")
+        if not host_ok(hh, names):
+            return JSONResponse({"error": "unknown host name (add it to server.allowed_hosts)"}, status_code=421)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not origin_ok(
+                request.headers.get("origin"), hh, request.headers.get("sec-fetch-site")):
+            return JSONResponse({"error": "cross-site request refused"}, status_code=403)
+        try:
+            if int(request.headers.get("content-length") or 0) > MAX_BODY:
+                return JSONResponse({"error": "request too large"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"error": "bad content-length"}, status_code=400)
         cid = request.headers.get("x-command-id")
         if request.method == "POST" and cid and cid in done_cmds:
             body, code = done_cmds[cid]           # a retry over a flaky link: same answer, no repeat
-            return Response(body, status_code=code, media_type="application/json")
+            resp = Response(body, status_code=code, media_type="application/json")
+            secure_headers(resp, request.url.path, hh, is_https(request))
+            return resp
         resp = await call_next(request)
         if request.method == "POST" and cid and resp.status_code < 500:
             chunks = [c async for c in resp.body_iterator]
@@ -130,11 +207,27 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
             done_cmds[cid] = (body, resp.status_code)
             while len(done_cmds) > 500:
                 done_cmds.popitem(last=False)
-            return Response(body, status_code=resp.status_code, media_type=resp.media_type,
+            resp = Response(body, status_code=resp.status_code, media_type=resp.media_type,
                             headers={k: v for k, v in resp.headers.items() if k.lower() != "content-length"})
+            secure_headers(resp, request.url.path, hh, is_https(request))
+            return resp
         if request.url.path.startswith("/static/"):
-            resp.headers["Cache-Control"] = "public, max-age=3600"
+            resp.headers["Cache-Control"] = "no-cache"          # revalidate: an update shows at once
+        secure_headers(resp, request.url.path, hh, is_https(request))
         return resp
+
+    def secure_headers(resp, path: str, hh: str, secure: bool = False) -> None:
+        for k, v in _BASE_HEADERS.items():
+            resp.headers.setdefault(k, v)
+        if secure:                       # browsers ignore (and warn about) these on plain http
+            resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        resp.headers["Content-Security-Policy"] = (_CSP_VIEWER if path.startswith("/slam/")
+                                                   else _CSP_CONSOLE.format(host=hh.strip()))
+
+    def is_https(request: Request) -> bool:
+        # direct TLS, or `tailscale serve` (HTTPS on the tailnet) proxying from loopback
+        return request.url.scheme == "https" or (
+            request.headers.get("x-forwarded-proto") == "https" and (request.client and request.client.host in ("127.0.0.1", "::1")))
 
     def who(request: Request) -> str:
         return request.client.host if request.client else "?"
@@ -310,7 +403,9 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
         host = sock.client.host if sock.client else None
-        if not allowed(host, nets):
+        hh = sock.headers.get("host")
+        # WebSockets are not bound by the same-origin policy: any site could open one, so check Origin
+        if not (allowed(host, nets) and host_ok(hh, names) and origin_ok(sock.headers.get("origin"), hh, None)):
             await sock.close(code=4403)
             return
         await sock.accept()

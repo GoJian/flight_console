@@ -78,3 +78,52 @@ def test_each_recording_gets_its_own_session(cfg):
     a.mkdir(parents=True)
     b = rc._session_for_start()
     assert a != b and a.parent == b.parent == cfg.flight_data / "sessions"
+
+
+# ---- browser security ---------------------------------------------------------------------------------
+from flight_console.app import host_ok, origin_ok  # noqa: E402
+
+
+def test_host_names():
+    names = {"localhost", "holybro-nx", "holybro-nx.local"}
+    for ok in ("holybro-nx", "holybro-nx:80", "HOLYBRO-NX.local", "holybro-nx.taila793ac.ts.net", "192.168.1.5:8080",
+               "100.98.249.103", "[fd7a:115c:a1e0::1]:80", "localhost:8081"):
+        assert host_ok(ok, names), ok
+    for bad in ("evil.example.com", "holybro-nx.evil.com", "x.taila793ac.ts.net", "holybro-nx.a.b.ts.net", "", None):
+        assert not host_ok(bad, names), bad
+
+
+def test_origins():
+    assert origin_ok(None, "holybro-nx", None)                         # not a browser
+    assert origin_ok("http://holybro-nx", "holybro-nx", "same-origin")
+    assert origin_ok("https://holybro-nx.t.ts.net", "holybro-nx.t.ts.net", None)
+    assert not origin_ok("http://evil.example.com", "holybro-nx", None)
+    assert not origin_ok("null", "holybro-nx", None)
+    assert not origin_ok("http://holybro-nx:8080", "holybro-nx", None)  # other port, other origin
+    assert not origin_ok(None, "holybro-nx", "cross-site")
+
+
+def test_rebinding_and_cross_site_are_refused(client):
+    c, console = client
+    calls = []
+    console.recorder.set_auto = lambda enabled, who="": calls.append(enabled) or {"auto": enabled}
+    assert c.get("/api/status", headers={"Host": "evil.example.com"}).status_code == 421
+    r = c.post("/api/recorder/auto", json={"enabled": False}, headers={"Origin": "http://evil.example.com"})
+    assert r.status_code == 403 and calls == []
+    r = c.post("/api/recorder/auto", json={"enabled": False}, headers={"Origin": "http://testserver"})
+    assert r.status_code == 200 and calls == [False]
+    assert c.post("/api/missions/import", content=b"x", headers={"Content-Length": str(9 * 2**20)}).status_code == 413
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with c.websocket_connect("/ws", headers={"Origin": "http://evil.example.com"}) as ws:
+            ws.receive_text()
+
+
+def test_security_headers(client):
+    c, _ = client
+    for path in ("/", "/static/app.js", "/api/status"):
+        h = c.get(path).headers
+        assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "DENY", path
+        csp = h["content-security-policy"]
+        assert "script-src 'self';" in csp and "frame-ancestors 'none'" in csp and "unsafe-inline" not in csp, path
+    assert "server" not in c.get("/").headers or "uvicorn" not in c.get("/").headers.get("server", "")

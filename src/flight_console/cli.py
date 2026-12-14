@@ -3,10 +3,15 @@
     flight-console                         # config/console.yaml, http://<drone>:8080
     flight-console --config my.yaml --port 8081
     flight-console --fc-source udp:14600   # read MAVLink from a UDP port (PX4 SITL, a replay)
+
+Under systemd (scripts/install_service.sh) the listening socket, port 80, is handed over by
+flight-console.socket, so the console itself runs without any privilege.
 """
 from __future__ import annotations
 
 import argparse
+import os
+import socket
 
 from . import config
 
@@ -31,7 +36,23 @@ def main(argv=None) -> int:
 
     from .app import Console, create_app
 
+    sockets = systemd_sockets()
     console = Console(cfg, with_camera=not args.no_camera)
     app = create_app(console)
-    uvicorn.run(app, host=host, port=port, log_level="warning", ws_ping_interval=None)
+    ucfg = uvicorn.Config(app, host=host, port=port, log_level="warning", ws_ping_interval=None,
+                          server_header=False)
+    uvicorn.Server(ucfg).run(sockets=sockets or None)
     return 0
+
+
+def systemd_sockets() -> list:
+    """Sockets passed by systemd socket activation (LISTEN_FDS from fd 3), removed from the
+    environment so the console's children do not see them."""
+    n = int(os.environ.get("LISTEN_FDS", "0")) if os.environ.get("LISTEN_PID") == str(os.getpid()) else 0
+    for k in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        os.environ.pop(k, None)
+    out = []
+    for fd in range(3, 3 + n):
+        os.set_inheritable(fd, False)
+        out.append(socket.socket(fileno=fd))           # family and type read from the descriptor
+    return out

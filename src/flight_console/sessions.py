@@ -21,7 +21,8 @@ def describe(path: Path, sizes: bool = True) -> dict:
     except (OSError, ValueError):
         pass
     live = [p.name[len(".recording-"):-len(".lock")] for p in path.glob(".recording-*.lock")]
-    return {"name": path.name, "path": str(path), "camera": camera, "mavlink": mav,
+    other = [f for f in files if f not in camera and f not in mav and f != "manifest.json"]
+    return {"name": path.name, "path": str(path), "camera": camera, "mavlink": mav, "other": len(other),
             "started": manifest.get("started"), "ended": manifest.get("ended"),
             "bytes": dir_size(path) if sizes else None, "recording": live}
 

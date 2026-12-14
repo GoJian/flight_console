@@ -1,38 +1,77 @@
 #!/usr/bin/env bash
-# Run flight_console at boot as a systemd user service (restarts on failure).
-#   scripts/install_service.sh            # install and start
+# Run flight_console all the time, on port 80: http://<drone>/ (LAN and Tailscale).
+#   scripts/install_service.sh            # install (or update) and start; uses sudo
 #   scripts/install_service.sh --remove   # stop and remove
-# Needs "loginctl enable-linger $USER" once (sudo), so the service runs without anyone logged in.
+#
+# systemd owns port 80 (flight-console.socket) and hands the open socket to the console, which runs
+# as this user with no added privilege (no root, no capabilities). Starts at boot without a login,
+# restarts when it stops. Logs: journalctl -u flight-console -f
 set -euo pipefail
 cd "$(dirname "$0")/.."
-UNIT="$HOME/.config/systemd/user/flight-console.service"
+DIR=$(pwd)
+RUN_USER=${SUDO_USER:-$USER}
+PORT=${FLIGHT_CONSOLE_PORT:-80}
+SD=/etc/systemd/system
 
 if [[ "${1:-}" == "--remove" ]]; then
-  systemctl --user disable --now flight-console.service 2>/dev/null || true
-  rm -f "$UNIT"; systemctl --user daemon-reload
+  sudo systemctl disable --now flight-console.service flight-console.socket 2>/dev/null || true
+  sudo rm -f $SD/flight-console.service $SD/flight-console.socket
+  sudo systemctl daemon-reload
   echo "removed"; exit 0
 fi
 
 [[ -x .venv/bin/flight-console ]] || { echo "run scripts/setup.sh first"; exit 1; }
-mkdir -p "$(dirname "$UNIT")"
-cat > "$UNIT" <<EOF
-[Unit]
-Description=AeroMosaix flight console (web UI on :8080; reads TELEM2 read-only)
-After=network-online.target
+# an older per-user unit (earlier version of this script) would read TELEM2 too
+systemctl --user disable --now flight-console.service 2>/dev/null || true
+rm -f "$HOME/.config/systemd/user/flight-console.service"
 
-[Service]
-WorkingDirectory=$(pwd)
-ExecStart=$(pwd)/.venv/bin/flight-console --config $(pwd)/config/console.yaml
-# SIGINT: the console stops its recorders cleanly (they finalise their files)
-KillSignal=SIGINT
-TimeoutStopSec=90
-Restart=on-failure
-RestartSec=3
+sudo tee $SD/flight-console.socket >/dev/null <<EOF
+[Unit]
+Description=AeroMosaix flight console: web port $PORT
+
+[Socket]
+ListenStream=$PORT
+BindIPv6Only=both
+NoDelay=true
 
 [Install]
-WantedBy=default.target
+WantedBy=sockets.target
 EOF
-systemctl --user daemon-reload
-systemctl --user enable --now flight-console.service
-loginctl show-user "$USER" -p Linger | grep -q yes || echo "note: run 'sudo loginctl enable-linger $USER' so it starts at boot without a login"
-echo "running: http://$(hostname):8080  (logs: journalctl --user -u flight-console -f)"
+
+sudo tee $SD/flight-console.service >/dev/null <<EOF
+[Unit]
+Description=AeroMosaix flight console (web UI; reads TELEM2 read-only, sends nothing to PX4)
+Requires=flight-console.socket
+After=flight-console.socket network-online.target
+Wants=network-online.target
+
+[Service]
+User=$RUN_USER
+Group=$RUN_USER
+WorkingDirectory=$DIR
+ExecStart=$DIR/.venv/bin/flight-console --config $DIR/config/console.yaml
+# SIGINT to the console only: it stops its recorders cleanly (they finalise their files), then exits
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=90
+Restart=always
+RestartSec=3
+# hardening that leaves the console its job (serial port, USB camera, ROS 2, files under \$HOME)
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable flight-console.socket flight-console.service
+sudo systemctl restart flight-console.socket flight-console.service
+sleep 4
+systemctl --no-pager --lines=0 status flight-console.service | head -4
+echo "running: http://$(hostname)/  ·  logs: journalctl -u flight-console -f"
+echo "manual runs (development): sudo systemctl stop flight-console first; only one program may read TELEM2"

@@ -43,11 +43,29 @@ guard take control are not in the console; each needs a decision record, SITL te
 
 ```bash
 scripts/setup.sh                       # .venv (uv)
-.venv/bin/flight-console               # http://<drone>:8080, e.g. http://holybro-nx:8080 or the Tailscale IP
-scripts/install_service.sh             # or: run at boot as a systemd user service
+scripts/install_service.sh             # always on: http://holybro-nx/ (port 80), starts at boot, restarts itself
+journalctl -u flight-console -f        # its log
+sudo systemctl stop flight-console     # before running it by hand: .venv/bin/flight-console (port 8080)
 ```
 
-The page answers loopback, private LANs and Tailscale only (`server.allow_networks`).
+Open it as `http://holybro-nx/`, `http://<LAN IP>/`, `http://100.98.249.103/` or
+`http://holybro-nx.taila793ac.ts.net/` (Tailscale). systemd holds port 80 and hands the socket over,
+so the console runs as the user with no added privilege.
+
+**Browser security.** The page has no login: it answers loopback, private LANs and Tailscale only
+(`server.allow_networks`). Because a browser on those networks also visits other sites, the server
+refuses what those sites could try: unknown host names (DNS rebinding; add names in
+`server.allowed_hosts`), cross-site commands and WebSockets (Origin check), and it sends a strict
+Content-Security-Policy (no inline or third-party script on the console page), `nosniff`, no framing
+and no referrer. Text from PX4, the simulator and file names is escaped before it reaches the page.
+Plain HTTP shows "Not secure" in the address bar; for a padlock, enable HTTPS certificates for the
+tailnet (Tailscale admin → DNS → HTTPS) and run `sudo tailscale serve --bg --https=443 http://127.0.0.1:80`:
+`https://holybro-nx.taila793ac.ts.net/`. The AeroSLAM 3D viewer loads three.js from jsdelivr, so it
+needs internet on the viewing device.
+
+**Several browsers at once** see the same drone; each gets its own link level and video stream
+(6 at once measured: 8.5 telemetry updates/s and 8 fps each). Commands have no owner: any open page
+can stop a recording, and the event log names the address that did it.
 Configuration: [`config/console.yaml`](config/console.yaml). It expects the sibling components in
 `~/Flight_Autonomy` with their environments: `flight_recorder/.venv`, `vsa_guard/.venv`,
 `aeroslam/.venv` (AeroSLAM: `uv venv --python 3.12 .venv && uv pip install -e '.[viz]'`), and ROS 2
@@ -85,6 +103,7 @@ no files to session folders.
 | TELEM2 through the console into the recorder | 348 messages/s, HIGHRES_IMU 50 Hz (as read directly); AeroSLAM recording check all OK, depth 29.8 Hz |
 | per browser, by link level | full 142 kB/s (telemetry 10 Hz, video 9 fps) · reduced 14 kB/s · telemetry 3.5 kB/s · critical 0.5 kB/s |
 | through a degrading link (proxy: 300 ms / 30 kB/s, then 1.2 s / 4 kB/s, then good) | down to reduced → telemetry → critical within seconds, telemetry kept flowing; back to full in 11 s |
+| six browsers at once (2 colour, 2 depth, 1 IR, 1 no video) | each 8.5 telemetry/s, 8 fps; 0.66 MB/s in all; console 29 % + camera bridge 38 % of one core; FC loss 0 % |
 | auto-record on arming | MAVLink recording 1 s after arming; camera 7–13 s (preview hand-over + camera start) |
 | AeroSLAM on a 20 s session on the drone | 2 min 15 s, 100 % tracked, 123 ms/frame |
 
@@ -94,5 +113,5 @@ no files to session folders.
   launch takes ~7 s). Start the recording before arming when the take-off matters; a recorder that
   keeps the camera open and only pauses/resumes would remove the gap (flight_recorder change).
 - AeroSLAM runs after the flight; a live AeroSLAM view needs a ROS 2 node (ADR 0001 §6).
-- Not yet: login (the page trusts the LAN and Tailscale), mission upload to PX4 and guard
+- Not yet: login and a "who has control" lock (the page trusts the LAN and Tailscale), mission upload to PX4 and guard
   enforcement (both need their own decision records and sign-off).

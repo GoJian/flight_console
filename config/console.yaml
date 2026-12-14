@@ -2,9 +2,10 @@
 # Values shown are the built-in defaults (src/flight_console/config.py).
 server:
   host: 0.0.0.0                 # all interfaces; only the networks below are answered
-  port: 8080
+  port: 8080                    # when run by hand; the service listens on port 80 (scripts/install_service.sh)
   allow_networks: [127.0.0.0/8, "::1/128", 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
-                   169.254.0.0/16, 100.64.0.0/10, "fd7a:115c:a1e0::/48", "fe80::/10"]   # LAN + Tailscale
+                   169.254.0.0/16, 100.64.0.0/10, "fd7a:115c:a1e0::/48", "fc00::/7", "fe80::/10"]   # LAN + Tailscale
+  allowed_hosts: []             # extra names for the page; localhost, <hostname>[.local|.<tailnet>.ts.net], IPs always work
 fc:
   source: /dev/ttyTHS1          # PX4 TELEM2, opened read-only (ADR 0001 §2); udp:<port> for SITL/replay
   baud: 921600

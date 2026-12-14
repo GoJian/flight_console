@@ -45,12 +45,20 @@ def test_fc_link_udp_source_fans_out_unchanged(px4):
     v = Vehicle()
     link = FcLink(f"udp:{src}", 921600, [("127.0.0.1", out1), ("127.0.0.1", out2)], v)
     link.start()
-    time.sleep(0.3)
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     pkt = px4.heartbeat(False)
-    tx.sendto(pkt, ("127.0.0.1", src))
+    for r in rx:
+        r.settimeout(0.2)
     try:
-        assert [r.recv(1000) for r in rx] == [pkt, pkt]   # byte-identical copies
+        got = None
+        for _ in range(25):                               # the link opens its port in its own thread
+            tx.sendto(pkt, ("127.0.0.1", src))
+            try:
+                got = [r.recv(1000) for r in rx]
+                break
+            except socket.timeout:
+                continue
+        assert got == [pkt, pkt]                          # byte-identical copies
         assert v.snapshot()["mode"] == "POSCTL"
     finally:
         link.stop()

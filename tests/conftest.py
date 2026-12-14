@@ -19,7 +19,8 @@ def free_udp_port() -> int:
 
 @pytest.fixture
 def cfg(tmp_path):
-    return config.load(None, {"paths": {"flight_data": str(tmp_path / "data"), "workspace": str(tmp_path / "ws")},
+    return config.load(None, {"server": {"allowed_hosts": ["testserver"]},
+                              "paths": {"flight_data": str(tmp_path / "data"), "workspace": str(tmp_path / "ws")},
                               "vsa_guard": {"autostart": False},
                               "missions": {"sim_api_key_file": str(tmp_path / "key")}})
 

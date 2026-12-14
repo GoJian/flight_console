@@ -16,7 +16,10 @@ DEFAULTS: dict = {
         # loopback, private LANs, Tailscale (IPv4 CGNAT range and its IPv6 ULA prefix)
         "allow_networks": ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
                            "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
-                           "fd7a:115c:a1e0::/48", "fe80::/10"],
+                           "fd7a:115c:a1e0::/48", "fc00::/7", "fe80::/10"],
+        # names the page may be opened by, besides localhost, <hostname>, <hostname>.local,
+        # <hostname>.<tailnet>.ts.net and IP addresses (other names are refused: DNS rebinding)
+        "allowed_hosts": [],
     },
     "fc": {
         "source": "/dev/ttyTHS1",   # serial device (opened read-only), or udp:<port> for SITL/replay
