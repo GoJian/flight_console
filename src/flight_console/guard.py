@@ -15,8 +15,9 @@ from .proc import Child, clean_env
 
 
 class Guard:
-    def __init__(self, cfg, events):
+    def __init__(self, cfg, events, rules=None):
         self.cfg, self.events = cfg, events
+        self.rules = rules                       # GuardRules: the file set from the console
         self.exe = str(cfg.workspace / "vsa_guard" / ".venv" / "bin" / "vsa-guard")
         self.port = int(cfg["fc"]["forward"]["vsa_guard"])
         self.rules_file = cfg["vsa_guard"].get("rules")
@@ -38,12 +39,16 @@ class Guard:
             if self.child and self.child.running:
                 return self.status()
             argv = [self.exe, "monitor", "--jsonl", "--mavlink", f"udpin:127.0.0.1:{self.port}"]
-            if self.rules_file:
-                argv += ["--rules", str(self.rules_file)]
+            rules_file = self.rules.ensure() if self.rules else self.rules_file
+            if rules_file:
+                argv += ["--rules", str(rules_file)]
+            version = self.rules.version() if self.rules else None
             self.state = self._empty()
             self.child = Child("vsa-guard", argv, env=clean_env(), on_line=self._line, on_exit=self._exit)
             self.child.start()
-        self.events.add("guard", "monitor started" + (f" (by {who})" if who else ""), "info")
+        self.events.add("guard", "monitor started" + (f" (by {who})" if who else "")
+                        + (f", rules v{version}" if version else ""), "info")
+        self.state["rules_version"] = version
         return self.status()
 
     def stop(self, who: str = "") -> dict:
@@ -75,10 +80,14 @@ class Guard:
         kind, st = msg.get("type"), self.state
         if kind == "start":
             st["rules"] = [{"text": r["text"], "tier": r.get("tier"), "tag": None, "evaluated": None,
+                            "checks": f"{r.get('metric')} {r.get('operator')} {r.get('value')}",
                             "violated_now": False, "violation_count": 0} for r in msg.get("rules", [])]
             st["error"] = None
             self._fails = 0
         elif kind == "status":
+            checks = {r["text"]: r.get("checks") for r in st["rules"]}      # from the start message
+            for r in msg["rules"]:
+                r.setdefault("checks", checks.get(r["text"]))
             st.update(rules=msg["rules"], active=msg["active"], samples=msg["samples"],
                       eval_ms=msg["eval_ms"], t=msg["t"])
         elif kind == "violation":

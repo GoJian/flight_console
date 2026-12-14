@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import threading
 import json
 import time
 from collections import OrderedDict
@@ -18,6 +19,7 @@ from .config import REPO, Config
 from .events import EventLog
 from .fc_link import FcLink
 from .guard import Guard
+from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
 from .missions import Missions
 from .recorder_ctl import RecorderControl
@@ -46,7 +48,8 @@ class Console:
         self.fc = FcLink(str(fc["source"]), int(fc["baud"]), targets, self.vehicle, self.events) if with_fc else None
         self.camera = Camera(cfg, self.events) if with_camera else None
         self.recorder = RecorderControl(cfg, self.events, self.camera)
-        self.guard = Guard(cfg, self.events)
+        self.guard_rules = GuardRules(cfg, self.events, is_armed=lambda: bool(self.vehicle.v.get("armed")))
+        self.guard = Guard(cfg, self.events, rules=self.guard_rules)
         self.system = System(cfg)
         self.missions = Missions(cfg, self.events)
         self.slam = Slam(cfg, self.events, busy=lambda: self.recorder.status()["recording"]
@@ -230,7 +233,8 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
             request.headers.get("x-forwarded-proto") == "https" and (request.client and request.client.host in ("127.0.0.1", "::1")))
 
     def who(request: Request) -> str:
-        return request.client.host if request.client else "?"
+        h = request.client.host if request.client else "?"
+        return h[7:] if h.startswith("::ffff:") else h          # IPv4 seen through the dual-stack socket
 
     def fail(exc: Exception, code: int = 400):
         raise HTTPException(code, str(exc))
@@ -279,6 +283,34 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         return console.recorder.set_auto(bool(body.get("enabled")), who=who(request))
 
     # ---- guard and camera -------------------------------------------------------------------------
+    @app.get("/api/guard/rules")
+    def guard_rules_get():
+        return console.guard_rules.get()
+
+    def _rules_change(fn, request: Request):
+        try:
+            out = fn()
+        except RulesLocked as e:
+            fail(e, 409)
+        except RulesConflict as e:
+            fail(e, 409)
+        except (ValueError, FileNotFoundError) as e:
+            fail(e, 400)
+        if console.guard.wanted:                     # run the guard on the new rules from now on (takes seconds)
+            threading.Thread(target=console.guard.restart, kwargs={"who": f"rules change by {who(request)}"},
+                             daemon=True).start()
+        return out
+
+    @app.post("/api/guard/rules")
+    def guard_rules_set(request: Request, body: dict = Body(...)):
+        return _rules_change(lambda: console.guard_rules.save(body.get("rules"), body.get("base_version"),
+                                                              who(request), str(body.get("note") or "")), request)
+
+    @app.post("/api/guard/rules/default")
+    def guard_rules_default(request: Request, body: dict = Body(...)):
+        return _rules_change(lambda: console.guard_rules.restore_default(body.get("base_version"), who(request)),
+                             request)
+
     @app.post("/api/guard/{action}")
     def guard_action(action: str, request: Request):
         fn = {"start": console.guard.start, "stop": console.guard.stop, "restart": console.guard.restart}.get(action)

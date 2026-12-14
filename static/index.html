@@ -62,6 +62,21 @@
         <button class="btn btn-sm" data-cmd="guard/restart" type="button" title="Restart: evaluate from now">Restart</button>
         <button class="btn btn-sm" data-cmd="guard/stop" type="button">Stop</button>
         <button class="btn btn-sm" data-cmd="guard/start" type="button">Start</button>
+        <button class="btn btn-sm btn-primary" id="g-edit-open" type="button" title="Change the rules the guard checks">Edit rules</button>
+      </div>
+      <div id="g-edit" class="redit" hidden>
+        <div class="row spread"><b>Guard rules</b><span class="dim small" id="g-edit-ver"></span></div>
+        <p class="note m0">The guard checks the fields (metric, limit, value); the description is for people. Altitude and speed limits are required. Saved rules apply from the next evaluation; earlier versions are kept on the drone.</p>
+        <div id="g-edit-rows"></div>
+        <div class="row"><button class="btn btn-sm" id="g-edit-add" type="button">+ Add rule</button></div>
+        <input type="text" id="g-edit-note" maxlength="200" placeholder="Why the change (optional, kept with the version)">
+        <p class="error small m0" id="g-edit-msg"></p>
+        <div class="row">
+          <button class="btn btn-sm btn-primary" id="g-edit-save" type="button">Save and apply</button>
+          <button class="btn btn-sm" id="g-edit-cancel" type="button">Cancel</button>
+          <button class="btn btn-sm linkish" id="g-edit-default" type="button" title="vsa_guard's reviewed rules file">Restore vsa_guard defaults</button>
+        </div>
+        <details><summary class="small">Recent changes</summary><ul class="list small mt" id="g-edit-log"></ul></details>
       </div>
     </section>
 

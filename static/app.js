@@ -202,6 +202,7 @@ function renderTick() {
 }
 
 function renderStatus() {
+  setRulesLocked();
   const st = S.status;
   const rec = st.recorder;
   if (rec) {
@@ -227,7 +228,7 @@ function renderStatus() {
       $('g-rules').innerHTML = g.rules.map((r) => {
         const cls = r.evaluated === false ? 'na' : r.violated_now ? 'hit' : '';
         const why = r.evaluated === false ? 'no data' : `${r.violation_count || 0}`;
-        return `<li class="${cls}" title="${esc(r.tag || 'not evaluated: no telemetry for it')}"><i></i><b>${esc(r.text)}</b><span class="cnt">${why}</span></li>`;
+        return `<li class="${cls}" title="${esc(r.tag || 'not evaluated: no telemetry for it')}"><i></i><b>${esc(r.text)}${r.checks ? `<span class="chk">${esc(r.checks)}${r.tier === 'additional' ? ' · additional' : ''}</span>` : ''}</b><span class="cnt">${why}</span></li>`;
       }).join('');
     }
     $('g-enforce').textContent = g.enforcement === 'advisory'
@@ -483,3 +484,124 @@ $('mi-file').onchange = async (e) => {
 try { setStreams(JSON.parse(localStorage.getItem('streams') || '["depth"]')); } catch (e) { setStreams(['depth']); }
 connect();
 drawMap();
+
+// ------------------------------------------------------------------ guard rules editor
+// The fields are what the guard checks; vsa_guard validates them on the drone before they apply.
+const GE = { data: null };
+const OPS = { turn: ['forbid'] };
+const opsFor = (m) => OPS[m] || ['min', 'max'];
+const OP_WORD = { min: 'at least', max: 'at most', forbid: 'forbid' };
+function ruleText(m, op, v) {
+  const t = {
+    'altitude min': `Stay above ${v} m altitude`, 'altitude max': `Stay below ${v} m altitude`,
+    'speed max': `Do not exceed ${v} m/s speed`, 'speed min': `Keep speed above ${v} m/s`,
+    'turn forbid': `No ${v} turns`, 'dwell max': `Do not stay in one place for more than ${v} s`,
+    'attitude max': `Keep pitch and roll within ${v} degrees`, 'obstacle_distance min': `Keep at least ${v} m from obstacles`,
+  }[`${m} ${op}`];
+  return t || `${m} ${op} ${v}`;
+}
+function ruleRow(r) {
+  const sc = GE.data.schema;
+  const d = document.createElement('div'); d.className = 'r';
+  const opt = (vals, cur, label = (x) => x) => vals.map((x) => `<option value="${esc(x)}"${String(x) === String(cur) ? ' selected' : ''}>${esc(label(x))}</option>`).join('');
+  d.innerHTML = `<div class="f">
+      <select class="tier" title="absolute: must hold; additional: also checked">${opt(sc.tiers, r.tier)}</select>
+      <select class="metric">${opt(sc.metrics, r.metric, (x) => x.replace('_', ' '))}</select>
+      <select class="op"></select><span class="vwrap"></span><span class="unit dim small"></span>
+      <button class="btn btn-sm linkish rm" type="button" title="Remove this rule">✕</button></div>
+    <input type="text" class="txt" maxlength="200" placeholder="Description">
+    <span class="chk"></span><span class="warn-text small stale" hidden>Check the description: it may no longer say what the rule checks.</span>`;
+  const q = (c) => d.querySelector(c);
+  q('.txt').value = r.text || '';
+  q('.txt').dataset.auto = r.text === ruleText(r.metric, r.operator, r.value) ? '1' : '';
+  const setOps = (keep) => {
+    const m = q('.metric').value;
+    q('.op').innerHTML = opt(opsFor(m), keep, (x) => OP_WORD[x] || x);
+    const old = q('.val') ? q('.val').value : r.value;
+    q('.vwrap').innerHTML = m === 'turn'
+      ? `<select class="val">${opt(sc.turn_values, ['left', 'right'].includes(old) ? old : 'left', (x) => `${x} turns`)}</select>`
+      : `<input class="val" type="number" step="any" inputmode="decimal" value="${esc(isNaN(parseFloat(old)) ? '' : parseFloat(old))}">`;
+    q('.unit').textContent = sc.units[m] || '';
+  };
+  let last = { m: r.metric, op: r.operator, v: String(r.value) };
+  const num = (x) => String(x).replace(/\.0+$/, '');
+  const refresh = () => {
+    const m = q('.metric').value, op = q('.op').value, v = q('.val').value;
+    const auto = ruleText(m, op, v === '' ? '?' : v);
+    const txt = q('.txt');
+    if (txt.dataset.auto || !txt.value.trim()) { txt.value = auto; txt.dataset.auto = '1'; } else if (m !== last.m || op !== last.op || num(v) !== num(last.v)) {
+      // a description written by hand: carry a changed number over ("above 2 meters" -> "above 3 meters"),
+      // and flag it when the description cannot follow (other metric or limit, or no number to replace)
+      const re = new RegExp(`(^|[^0-9.])${num(last.v).replace('.', '\\.')}(?![0-9.])`);
+      const same = m === last.m && op === last.op;
+      if (same && v !== '' && re.test(txt.value)) txt.value = txt.value.replace(re, `$1${num(v)}`);
+      else txt.dataset.stale = '1';
+    }
+    q('.stale').hidden = !txt.dataset.stale;
+    last = { m, op, v };
+    q('.chk').textContent = `checks: ${m} ${op} ${v === '' ? '?' : v}${sc.units[m] ? ` ${sc.units[m]}` : ''}`;
+    d.classList.remove('bad');
+  };
+  setOps(r.operator); refresh();
+  q('.metric').onchange = () => { setOps(q('.op').value); refresh(); };
+  d.addEventListener('input', (e) => {
+    if (e.target.classList.contains('txt')) { e.target.dataset.auto = ''; e.target.dataset.stale = ''; q('.stale').hidden = true; } else refresh();
+  });
+  d.addEventListener('change', (e) => { if (!e.target.classList.contains('txt')) refresh(); });
+  q('.rm').onclick = () => d.remove();
+  return d;
+}
+function renderRulesEditor() {
+  const g = GE.data;
+  $('g-edit-ver').textContent = `version ${g.version || '?'}`;
+  const rows = $('g-edit-rows'); rows.innerHTML = '';
+  (g.rules || []).forEach((r) => rows.appendChild(ruleRow(r)));
+  $('g-edit-msg').textContent = g.ok === false ? `The current file is not valid: ${g.error}` : '';
+  setRulesLocked();
+  $('g-edit-log').innerHTML = (g.changes || []).map((c) =>
+    `<li><span class="dim">${new Date(c.t * 1000).toLocaleString()}</span> · ${esc(c.who)} · ${esc(c.action)}${c.summary && c.summary.length ? `: ${esc(c.summary.join('; '))}` : ''}${c.note ? ` <i>(${esc(c.note)})</i>` : ''}</li>`).join('') || '<li class="dim">No changes yet.</li>';
+}
+function setRulesLocked() {
+  if ($('g-edit').hidden) return;
+  const armed = !!(S.v && S.v.armed);
+  $('g-edit-save').disabled = armed; $('g-edit-default').disabled = armed;
+  $('g-edit-save').title = armed ? 'PX4 is armed: rules can be changed only while disarmed' : '';
+  if (armed) $('g-edit-msg').textContent = 'PX4 is armed: the rules can be changed after disarming.';
+}
+async function openRulesEditor() {
+  $('g-edit-msg').textContent = '';
+  try { GE.data = await get('guard/rules'); } catch (e) { return; }
+  $('g-edit').hidden = false; $('g-edit-open').hidden = true;
+  renderRulesEditor();
+}
+function closeRulesEditor() { $('g-edit').hidden = true; $('g-edit-open').hidden = false; }
+function collectRules() {
+  return [...$('g-edit-rows').querySelectorAll('.r')].map((d) => {
+    const m = d.querySelector('.metric').value, v = d.querySelector('.val').value;
+    return { tier: d.querySelector('.tier').value, metric: m, operator: d.querySelector('.op').value,
+      value: m === 'turn' ? v : (v === '' ? null : Number(v)), text: d.querySelector('.txt').value.trim() };
+  });
+}
+async function saveRules(path, body) {
+  const btns = ['g-edit-save', 'g-edit-default'].map($); btns.forEach((b) => { b.disabled = true; });
+  try {
+    GE.data = await cmd(path, body);
+    $('g-edit-note').value = '';
+    closeRulesEditor();
+  } catch (e) {
+    $('g-edit-msg').textContent = e.message;
+    const m = /rule (\d+)/.exec(e.message); const rows = $('g-edit-rows').querySelectorAll('.r');
+    if (m && rows[m[1] - 1]) rows[m[1] - 1].classList.add('bad');
+  } finally { btns.forEach((b) => { b.disabled = false; }); setRulesLocked(); }
+}
+$('g-edit-open').onclick = openRulesEditor;
+$('g-edit-cancel').onclick = closeRulesEditor;
+$('g-edit-add').onclick = () => {
+  const r = { tier: 'absolute', metric: 'altitude', operator: 'max', value: 30 };
+  r.text = ruleText(r.metric, r.operator, r.value);
+  $('g-edit-rows').appendChild(ruleRow(r));
+};
+$('g-edit-save').onclick = () => saveRules('guard/rules', { rules: collectRules(), base_version: GE.data.version, note: $('g-edit-note').value });
+$('g-edit-default').onclick = () => {
+  if (confirm('Replace the guard rules with vsa_guard\'s reviewed defaults?')) saveRules('guard/rules/default', { base_version: GE.data.version });
+};

@@ -20,7 +20,13 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
 - **Recorder** (flight_recorder): camera and MAVLink recorders, started and stopped together or
   separately; optionally on arming, stopped a set time after disarming. Each recording gets its
   own session folder.
-- **Guard** (vsa_guard): the rules, live: evaluated, violated now, count. Advisory only.
+- **Guard** (vsa_guard): the rules, live: evaluated, violated now, count, and what each checks.
+  Advisory only. **Edit rules** sets them from the page (metric, limit, value, tier, description):
+  vsa_guard checks the new file (`vsa-guard rules --json`) before the guard restarts on it; refused
+  while PX4 is armed, and when another page changed them first. The rules in use are
+  `~/Flight_Data/console/guard/rules.yaml` (first copied from vsa_guard's reviewed
+  `config/rules.yaml`, which stays as it is); every earlier version is in `history/`, and
+  `changes.jsonl` says who changed what, when and why. Each guard start logs the rules version.
 - **Camera:** colour, depth or infrared preview from the recorder's own ROS 2 topics; a preview
   camera when nothing records.
 - **Map:** the flight's track, the staged mission and its simulated track, in local metres (no map

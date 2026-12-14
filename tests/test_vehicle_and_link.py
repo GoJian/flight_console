@@ -59,6 +59,10 @@ def test_fc_link_udp_source_fans_out_unchanged(px4):
             except socket.timeout:
                 continue
         assert got == [pkt, pkt]                          # byte-identical copies
+        for _ in range(50):                               # forwarded first, then parsed into the state
+            if v.snapshot()["mode"] == "POSCTL":
+                break
+            time.sleep(0.02)
         assert v.snapshot()["mode"] == "POSCTL"
     finally:
         link.stop()
