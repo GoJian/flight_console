@@ -66,19 +66,6 @@
       <p class="note" id="v-unhealthy"></p>
     </section>
 
-    <section class="panel" aria-labelledby="h-prog">
-      <div class="panel-header-row"><h2 id="h-prog">Mission Progress</h2><span id="mp-state" class="mp-state">No mission</span></div>
-      <div class="mp-headline"><span id="mp-target"></span><span id="mp-percent">0%</span></div>
-      <div class="mp-bar" role="progressbar" aria-label="Route completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar-fill"></div></div>
-      <div class="mp-grid">
-        <div class="mp-item"><label>Next waypoint</label><span id="mp-next-dist" class="val">--</span><span id="mp-next-time" class="sub">--</span></div>
-        <div class="mp-item"><label>Mission remaining</label><span id="mp-rem-dist" class="val">--</span><span id="mp-rem-time" class="sub">--</span></div>
-        <div class="mp-item"><label>Flight time</label><span id="mp-flight-time" class="val">--</span></div>
-        <div class="mp-item"><label>Distance flown</label><span id="mp-flown" class="val">--</span><span id="mp-route" class="sub">--</span></div>
-      </div>
-      <p class="warn-text small" id="mp-mismatch" hidden></p>
-    </section>
-
     <section class="panel" aria-labelledby="h-guard">
       <div class="panel-header-row"><h2 id="h-guard">Guard</h2><span class="badge" id="g-meta"></span></div>
       <ul class="rules" id="g-rules"><li class="na"><i></i><b>waiting for the guard …</b><span></span></li></ul>
@@ -103,6 +90,19 @@
         </div>
         <details><summary class="small">Recent changes</summary><ul class="list small mt" id="g-edit-log"></ul></details>
       </div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-prog">
+      <div class="panel-header-row"><h2 id="h-prog">Mission Progress</h2><span id="mp-state" class="mp-state">No mission</span></div>
+      <div class="mp-headline"><span id="mp-target"></span><span id="mp-percent">0%</span></div>
+      <div class="mp-bar" role="progressbar" aria-label="Route completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar-fill"></div></div>
+      <div class="mp-grid">
+        <div class="mp-item"><label>Next waypoint</label><span id="mp-next-dist" class="val">--</span><span id="mp-next-time" class="sub">--</span></div>
+        <div class="mp-item"><label>Mission remaining</label><span id="mp-rem-dist" class="val">--</span><span id="mp-rem-time" class="sub">--</span></div>
+        <div class="mp-item"><label>Flight time</label><span id="mp-flight-time" class="val">--</span></div>
+        <div class="mp-item"><label>Distance flown</label><span id="mp-flown" class="val">--</span><span id="mp-route" class="sub">--</span></div>
+      </div>
+      <p class="warn-text small" id="mp-mismatch" hidden></p>
     </section>
 
   </div>
