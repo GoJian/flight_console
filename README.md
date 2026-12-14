@@ -43,7 +43,7 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   satellite or street tiles from Esri / OpenStreetMap when the browser has internet, else a note and
   everything but the tiles). Click to add a waypoint, drag to move, click the route to insert,
   right-click or × to delete, height and hold per waypoint; WP1 (H) is take-off and landing.
-  **Take off at the drone** moves WP1 to the drone's GPS position; ◎ shows and follows the drone.
+  ◎ shows and follows the drone (GPS). The how-to is the map's tooltip.
   **Simulate & use next** saves the plan as a mission record, makes it the next flight and flies it
   in the simulator. Drawn on it: the drone (heading arrow), its track since arming, the next
   flight's simulated track. Unsaved edits survive a page reload (kept in that browser).

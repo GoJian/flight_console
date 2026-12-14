@@ -65,13 +65,6 @@ const Planner = (() => {
       setWaypoints([]); edited();
     };
     $('plan-reset').onclick = () => { dirty = false; baseId = null; localStorage.removeItem('plan'); fromStatus(S.status && S.status.mission, true); };
-    $('plan-drone-home').onclick = () => {
-      const p = dronePos();
-      if (!p || p.approx) { toast('No GPS position from PX4 yet (needs a fix).', 'warning'); return; }
-      if (!waypoints.length) insertWaypoint(0, { lat: p.lat, lon: p.lon, alt: FIRST_WAYPOINT_HEIGHT });
-      else { waypoints[0].lat = p.lat; waypoints[0].lon = p.lon; renderAll(); edited(); }
-      map.setView([p.lat, p.lon], Math.max(map.getZoom(), 17));
-    };
     $('plan-speed').onchange = () => edited();
     $('plan-save').onclick = save;
 

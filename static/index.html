@@ -150,13 +150,11 @@
       <div class="planbar">
         <button class="btn btn-sm btn-primary" id="plan-save" type="button" title="Save the waypoints on the map as a mission, make it the next flight and fly it in the simulator">Simulate &amp; use next</button>
         <label class="small dim">Speed <input type="number" id="plan-speed" min="0.5" max="20" step="0.5" value="5"> m/s</label>
-        <button class="btn btn-sm" id="plan-drone-home" type="button" title="Move the take-off point (WP1) to where the drone is (GPS)">Take off at the drone</button>
         <button class="btn btn-sm" id="plan-reset" type="button" title="Back to the next flight's mission">Undo edits</button>
         <button class="btn btn-sm danger" id="btn-clear-wp" type="button">Clear</button>
         <span class="small dim" id="plan-msg"></span>
       </div>
-      <p class="map-hint">Click the map to add a waypoint · drag a waypoint to move it · click the route line to insert one · right-click (or &times; below) to delete · new waypoints copy the previous height · WP1 is take-off and landing</p>
-      <div id="map-container"><div id="map"></div><div class="map-note" id="map-note" hidden></div></div>
+      <div id="map-container" title="Click the map to add a waypoint · drag a waypoint to move it · click the route line to insert one · right-click (or × below) to delete · new waypoints copy the previous height · WP1 is take-off and landing"><div id="map"></div><div class="map-note" id="map-note" hidden></div></div>
       <div class="map-legend"><span><i class="lp"></i>plan</span><span><i class="ls"></i>simulated</span><span><i class="lf"></i>flown</span></div>
       <div id="waypoint-list"></div>
     </section>
