@@ -52,8 +52,12 @@
         <div class="telem-card"><label>Vertical Speed (m/s)</label><span id="t-vz" class="val num">--</span></div>
         <div class="telem-card"><label>GPS Location</label><span id="t-pos" class="val small">---, ---</span></div>
         <div class="telem-card"><label>GPS Fix</label><span id="t-gps" class="val num">--</span></div>
+        <div class="telem-card"><label>Estimator (EKF)</label><span id="t-ekf" class="val small">--</span></div>
+        <div class="telem-card"><label>Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
+        <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
+        <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
       </div>
-      <p class="small dim" id="t-link"></p>
+      <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt">
         <button class="btn btn-sm gated" type="button" disabled
           title="Arming sends a command to PX4. Proposed in flight_console ADR 0002 (confirmation step, checks, SITL tests); not enabled until signed off.">Arm … (not enabled)</button>
@@ -101,25 +105,6 @@
       </div>
     </section>
 
-    <section class="panel" aria-labelledby="h-rec">
-      <div class="panel-header-row"><h2 id="h-rec">Recorder</h2><span class="badge" id="r-meta"></span></div>
-      <div class="recrow"><b>Camera</b><span class="st" id="r-camera">idle</span>
-        <span class="row"><button class="btn btn-sm btn-start" data-rec="start" data-kind="camera" type="button">Start</button>
-        <button class="btn btn-sm" data-rec="stop" data-kind="camera" type="button">Stop</button></span></div>
-      <div class="recrow"><b>MAVLink</b><span class="st" id="r-mavlink">idle</span>
-        <span class="row"><button class="btn btn-sm btn-start" data-rec="start" data-kind="mavlink" type="button">Start</button>
-        <button class="btn btn-sm" data-rec="stop" data-kind="mavlink" type="button">Stop</button></span></div>
-      <div class="row">
-        <button class="btn btn-start" data-rec="start" data-kind="both" type="button">&#9679; Record both</button>
-        <button class="btn" data-rec="stop" data-kind="both" type="button">&#9632; Stop</button>
-      </div>
-      <label class="toggle mt"><input type="checkbox" id="r-auto"> Start when PX4 arms, stop <span id="r-after">10</span> s after it disarms</label>
-      <div class="telem-grid three mt">
-        <div class="telem-card"><label>Session</label><span class="val small" id="r-session">--</span></div>
-        <div class="telem-card"><label>Size</label><span class="val num small" id="r-size">--</span></div>
-        <div class="telem-card"><label>Disk left</label><span class="val num small" id="r-disk">--</span></div>
-      </div>
-    </section>
   </div>
 
   <!-- ============================================================ middle: mission | map, then camera & sensors -->
@@ -187,6 +172,19 @@
             title="Preview only, not recording: turns the camera on to look through it; nothing is saved. While a recording runs, the picture comes from the recorder instead.">&#9654; Preview</button>
         </div>
       </div>
+      <div class="recbar" role="group" aria-label="Recorder">
+        <select id="r-kind" aria-label="What to record" title="What Record starts">
+          <option value="both">Camera + MAVLink</option><option value="camera">Camera only</option><option value="mavlink">MAVLink only</option>
+        </select>
+        <button class="btn btn-sm btn-start" data-rec="start" data-kind="sel" type="button" title="Start recording into a new session folder">&#9679; Record</button>
+        <button class="btn btn-sm" data-rec="stop" data-kind="both" type="button" title="Stop every recorder">&#9632; Stop</button>
+        <span class="recstat" id="r-camera" title="">camera idle</span>
+        <span class="recstat" id="r-mavlink" title="">MAVLink idle</span>
+        <span class="small dim" id="r-session"></span>
+        <span class="small dim num" id="r-size"></span>
+        <span class="small dim num" id="r-disk" title="Recording time left on the disk"></span>
+        <label class="toggle small m0"><input type="checkbox" id="r-auto"> Auto: start on arming, stop <span id="r-after">10</span> s after disarming</label>
+      </div>
       <div class="camgrid">
       <div class="camwrap"><img id="cam" alt="Camera preview" hidden><div class="over" id="cam-over">Camera off</div><span class="hz" id="cam-hz"></span></div>
       <div class="telem-grid sensors" id="sensors">
@@ -195,7 +193,6 @@
         <div class="telem-card"><label>IMU</label><span class="val num small" id="x-imu">--</span></div>
         <div class="telem-card"><label>GPS</label><span class="val num small" id="x-gps">--</span></div>
         <div class="telem-card"><label>Range finder</label><span class="val num small" id="x-range">--</span></div>
-        <div class="telem-card"><label>Estimator</label><span class="val small" id="x-ekf">--</span></div>
       </div>
       </div>
     </section>

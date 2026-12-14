@@ -128,7 +128,8 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   if (b.dataset.cmd) { b.disabled = true; try { await cmd(b.dataset.cmd); } finally { b.disabled = false; } }
   if (b.dataset.rec) {
-    const kinds = b.dataset.kind === 'both' ? ['camera', 'mavlink'] : [b.dataset.kind];
+    const kind = b.dataset.kind === 'sel' ? $('r-kind').value : b.dataset.kind;
+    const kinds = kind === 'both' ? ['camera', 'mavlink'] : [kind];
     b.disabled = true;
     try { S.status.recorder = await cmd(`recorder/${b.dataset.rec}`, { kinds }); renderSoon('status'); }
     finally { setTimeout(() => { b.disabled = false; }, 800); }
@@ -180,7 +181,7 @@ function renderTick() {
     !S.connected ? 'offline' : lvl === 'full' ? 'running' : lvl === 'reduced' ? 'idle' : 'warn');
   renderTelemetry(v);
   const essential = S.level === 'critical';
-  $('flight-grid').querySelectorAll('.telem-card').forEach((c) => c.classList.toggle('stale', essential && !c.querySelector('#t-mode, #t-armed, #t-alt, #t-battery, #t-gspeed')));
+  $('flight-grid').querySelectorAll('.telem-card').forEach((c) => c.classList.toggle('stale', essential && !c.querySelector('#t-mode, #t-armed, #t-alt, #t-battery, #t-gspeed, #t-hb, #t-ekf')));
   renderProgress(S.progress);
 
   // camera overlay
@@ -222,9 +223,11 @@ function renderTelemetry(v) {
   const r = v.roll ?? 0, p = v.pitch ?? 0;
   drawAttitude((r * Math.PI) / 180, (p * Math.PI) / 180);
   $('t-attitude-vals').textContent = `Roll: ${fmt(v.roll, 1)}° / Pitch: ${fmt(v.pitch, 1)}° / Yaw: ${fmt(v.yaw, 1)}°`;
-  $('t-link').textContent = [`heartbeat ${v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`}`,
-    `FC loss ${fmt(v.loss_pct, 2)} %`, (v.landed || '').replace('_', ' ').toLowerCase(), v.flight_no ? `flight #${v.flight_no}` : ''].filter(Boolean).join(' · ');
-  $('t-link').classList.toggle('error', !v.link_ok);
+  setVal('t-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude only') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
+  setVal('t-hb', v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`, v.link_ok ? '' : 'bad');
+  setVal('t-loss', v.loss_pct === null || v.loss_pct === undefined ? '--' : `${fmt(v.loss_pct, 2)} %`, v.loss_pct > 2 ? 'warnv' : '');
+  const landed = (v.landed || '').replace('_', ' ').toLowerCase();
+  setVal('t-flight', `${v.flight_no ? `#${v.flight_no}` : 'none yet'}${landed ? ` · ${landed}` : ''}`);
   $('v-unhealthy').textContent = v.unhealthy && v.unhealthy.length ? `PX4 reports unhealthy: ${v.unhealthy.join(', ')}` : '';
 }
 function drawAttitude(roll, pitch) {
@@ -295,7 +298,6 @@ function renderSensors() {
   setVal('x-imu', hz('HIGHRES_IMU') || hz('SCALED_IMU') || (Object.keys(r).length ? 'no IMU messages' : '--'), r.HIGHRES_IMU >= 40 ? 'good' : '');
   setVal('x-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats${v.eph ? ` · ${fmt(v.eph, 1)} m` : ''}`, v.gps_fix >= 3 ? 'good' : '');
   setVal('x-range', v.range !== undefined && v.range !== null ? fmt(v.range, 2, ' m') : (r.DISTANCE_SENSOR ? 'no downward sensor' : 'none reporting'));
-  setVal('x-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude only') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
 }
 
 function renderStatus() {
@@ -307,13 +309,14 @@ function renderStatus() {
     badge('b-rec', on ? 'REC' : 'REC OFF', on ? 'rec' : 'idle');
     for (const k of ['camera', 'mavlink']) {
       const r = rec.kinds[k]; const el = $(`r-${k}`);
-      el.textContent = r.running ? `${r.state}${r.file ? ` · ${r.file}` : ''}` : (r.error ? r.error : r.result || r.state);
-      el.className = `st ${r.state === 'recording' ? 'on' : ''} ${r.error && !r.running ? 'err' : ''}`;
-      el.title = (r.tail || []).join('\n');
+      const name = k === 'camera' ? 'camera' : 'MAVLink';
+      el.textContent = `${name} ${r.running ? r.state : (r.error ? 'failed' : r.state)}`;
+      el.className = `recstat ${r.state === 'recording' ? 'on' : ''} ${r.error && !r.running ? 'err' : ''}`;
+      el.title = [r.file, r.error || r.result, ...(r.tail || [])].filter(Boolean).join('\n');
     }
     $('r-auto').checked = rec.auto; $('r-after').textContent = rec.stop_after_disarm_s;
-    $('r-session').textContent = rec.session ? rec.session.split('/').pop() : '--';
-    $('r-size').textContent = rec.bytes ? `${bytes(rec.bytes)}${rec.bytes_per_s ? ` · ${(rec.bytes_per_s / 1e6).toFixed(0)} MB/s` : ''}` : '--';
+    $('r-session').textContent = rec.session ? rec.session.split('/').pop() : '';
+    $('r-size').textContent = rec.bytes ? `${bytes(rec.bytes)}${rec.bytes_per_s ? ` · ${(rec.bytes_per_s / 1e6).toFixed(0)} MB/s` : ''}` : '';
   }
   const g = st.guard;
   if (g) {
@@ -348,7 +351,7 @@ function renderSystem() {
   setVal('s-temp', fmt(s.temp_max, 0, ' °C'), s.temp_max > 85 ? 'bad' : s.temp_max > 75 ? 'warnv' : '');
   setVal('s-power', fmt(s.power_w, 1, ' W'));
   setVal('s-disk', `${fmt(s.disk_free_gb, 0, ' GB')} · ${fmt(s.record_minutes_left, 0)} min`, s.record_minutes_left < 15 ? 'bad' : '');
-  $('r-disk').textContent = `${fmt(s.record_minutes_left, 0)} min`;
+  $('r-disk').textContent = `disk ${fmt(s.record_minutes_left, 0)} min`;
   const w = s.wifi || {};
   setVal('s-net', `${w.ssid ? `Wi-Fi ${w.ssid} ` : ''}${w.signal_dbm ? `${w.signal_dbm} dBm` : 'no Wi-Fi'}${s.tailscale_ip ? ` · Tailscale ${s.tailscale_ip}` : ''}`,
     w.signal_dbm && w.signal_dbm < -75 ? 'warnv' : '');
@@ -400,11 +403,13 @@ function drawSpark() {
   const plot = (idx, color) => {
     const vals = h.map((x) => x[idx] ?? 0); const lo = Math.min(...vals, 0), hi = Math.max(...vals, 1);
     g.strokeStyle = color; g.lineWidth = 1.5; g.beginPath();
-    h.forEach((x, i) => { const px = ((x[0] - t0) / Math.max(t1 - t0, 1)) * W, py = H - 3 - ((vals[i] - lo) / (hi - lo)) * (H - 6); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    h.forEach((x, i) => { const px = ((x[0] - t0) / Math.max(t1 - t0, 1)) * W, py = H - 3 - ((vals[i] - lo) / (hi - lo)) * (H - 18); i ? g.lineTo(px, py) : g.moveTo(px, py); });
     g.stroke();
   };
   plot(1, css('--accent')); plot(2, css('--green'));
-  g.fillStyle = css('--text-dim'); g.font = '10px sans-serif'; g.fillText('alt', 2, 10); g.fillStyle = css('--green'); g.fillText('speed', 22, 10);
+  g.font = '10px sans-serif'; g.fillStyle = css('--accent'); g.fillText(`altitude ${fmt(h[h.length - 1][1], 1)} m`, 2, 10);
+  g.fillStyle = css('--green'); g.fillText(`ground speed ${fmt(h[h.length - 1][2], 1)} m/s`, 100, 10);
+  g.fillStyle = css('--text-dim'); g.fillText(`last ${Math.round((t1 - t0) / 60)} min`, W - 44, 10);
 }
 
 // ------------------------------------------------------------------ AeroSLAM

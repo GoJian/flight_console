@@ -17,8 +17,9 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   `O_RDONLY`) and passes an unchanged copy to flight_recorder and vsa_guard over local UDP. Shows
   mode, arming, altitude, speeds, attitude, battery, GPS, range sensor, EKF health, heartbeat
   age, packet loss and PX4's own messages.
-- **Recorder** (flight_recorder): camera and MAVLink recorders, started and stopped together or
-  separately; optionally on arming, stopped a set time after disarming. Each recording gets its
+- **Recorder** (flight_recorder), in the Camera & sensors block: **Record** (camera + MAVLink,
+  camera only or MAVLink only), **Stop**, each recorder's state (hover for its log), session, size,
+  disk time left; optionally on arming, stopped a set time after disarming. Each recording gets its
   own session folder.
 - **Guard** (vsa_guard): the rules, live: evaluated, violated now, count, and what each checks.
   Advisory only. **Edit rules** sets them from the page (metric, limit, value, tier, description):
@@ -28,7 +29,9 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   `config/rules.yaml`, which stays as it is); every earlier version is in `history/`, and
   `changes.jsonl` says who changed what, when and why. Each guard start logs the rules version.
 - **Telemetry** and **Mission Progress:** the mission simulator's panels (mode, motors, altitude,
-  speeds, heading, throttle, artificial horizon, battery, GPS) with PX4's real values. Progress is
+  speeds, heading, throttle, artificial horizon, battery, GPS) with PX4's real values, plus what a
+  real flight needs: estimator (EKF), heartbeat age, FC link loss, flight number and landed state,
+  and a plot of altitude and ground speed over the last 10 minutes. Progress is
   the simulator's `mission-progress.js` ported to `progress.py`: which waypoint PX4 flies to
   (MISSION_CURRENT mapped through the next flight's `.plan` items), distance and time to it and to
   the end, % done, flight time, distance flown; it warns when PX4 holds a mission of another size.

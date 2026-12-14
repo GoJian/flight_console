@@ -310,7 +310,7 @@ select.mini { font: 12px inherit; font-family: inherit; color: var(--text); back
 table.cmp { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 table.cmp th, table.cmp td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
-.spark { width: 100%; height: 46px; display: block; margin-top: 6px; }
+.spark { width: 100%; height: 64px; display: block; margin-top: 8px; }
 .gated { opacity: 0.55; }
 .m0 { margin: 0; }
 
@@ -588,7 +588,16 @@ a.btn { text-decoration: none; }
 #mp-mismatch { margin: 8px 0 0; }
 /* camera: whole middle width; sensors in a strip under it */
 .camgrid { grid-template-columns: 1fr; }
-.telem-grid.sensors { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.telem-grid.sensors { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* recorder, in the camera block */
+.recbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -2px 0 10px; font-size: 12px; }
+.recbar select { font-size: 12px; padding: 3px 6px; color: var(--text); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; }
+.recstat { padding: 2px 8px; border-radius: 9px; background: var(--surface2); color: var(--text-dim); white-space: nowrap; }
+.recstat.on { color: var(--red); font-weight: 600; }
+.recstat.on::before { content: "\25CF  "; }
+.recstat.err { color: var(--red); }
+#r-session { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#attitude-canvas { width: 150px; height: 150px; }
 @media (max-width: 1100px) { .telem-grid.sensors { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .camwrap:fullscreen { aspect-ratio: auto; border-radius: 0; }
 .camwrap:fullscreen img { object-fit: contain; }
