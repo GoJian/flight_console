@@ -1,6 +1,8 @@
 # 0002: Arming (and disarming) PX4 from the console
 
-Status: **proposed, not signed off**, 2026-12-14. Nothing in this record is implemented. The page
+Status: **proposed, not signed off**, 2026-12-14. Now stage C1 of the workspace record
+`docs/decisions/0001-command-path-and-onboard-autonomy.md` (the router, command service and autonomy
+around it); the details below still apply to arming. Nothing in this record is implemented. The page
 shows "Arm … (not enabled)". Owner of the decision: the flight-operations lead.
 
 ## Context
