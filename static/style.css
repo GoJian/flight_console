@@ -357,3 +357,238 @@ table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
 .tag { display: inline-block; font-size: 10px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); margin-left: 4px; vertical-align: 1px; }
 .tag.next { border-color: var(--accent); color: var(--accent); }
 .tag.flown { border-color: var(--green, #4ade80); color: var(--green, #4ade80); }
+
+
+/* ===== From mission_simulator web/public/css/style.css: Telemetry, Mission Progress, map planner ===== */
+.status-disarmed { color: var(--orange); }
+.status-armed { color: var(--green); }  /* Drone Motors: ON */
+
+.battery-bar {
+  width: 100%;
+  height: 8px;
+  background: var(--bg);
+  border-radius: 4px;
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+.battery-bar .fill {
+  height: 100%;
+  background: var(--green);
+  border-radius: 4px;
+  transition: width 0.3s;
+}
+
+#attitude-canvas {
+  display: block;
+  margin: 2px auto;
+  width: 180px;  /* drawn at 200x200, shown slightly smaller */
+  height: 180px;
+}
+
+#map-container {
+  /* Keep Leaflet's own z-indexes (panes 400+, controls 1000) inside the map,
+     so the sticky header and its popups (Manual Flight) stay on top. */
+  isolation: isolate;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+#map { height: 400px; width: 100%; }
+
+.follow-control a {
+  width: 30px; height: 30px; line-height: 30px;
+  text-align: center; font-size: 18px;
+  background: #fff; color: #888;
+  display: block; text-decoration: none;
+}
+.follow-control a.following { color: #1e88e5; font-weight: bold; }
+
+#waypoint-list {
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.wp-row {
+  display: grid;
+  grid-template-columns: 28px 1fr 96px 72px 28px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.wp-row.wp-head {
+  background: none;
+  border-color: transparent;
+  font-size: 11px;
+  color: var(--text-dim);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.wp-row .wp-seq {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.wp-row .wp-coords { color: var(--text-dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp-alt-input {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.wp-alt-input.over-limit { border-color: var(--orange); color: var(--orange); }
+.wp-row .wp-remove {
+  cursor: pointer;
+  color: var(--red);
+  opacity: 0.6;
+  border: none;
+  background: none;
+  font-size: 18px;
+}
+.wp-row .wp-remove:hover { opacity: 1; }
+.wp-empty { font-size: 13px; color: var(--text-dim); padding: 6px 0; }
+.map-hint { font-size: 12px; color: var(--text-dim); margin: 0 0 8px; }
+
+/* Waypoint pins: number + height label */
+.wp-pin {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #4a9eff;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  box-sizing: border-box;
+  cursor: grab;
+}
+.wp-pin.over-limit { background: #f59e0b; }
+.wp-hover .wp-pin { outline: 3px solid #fff; }
+.wp-pin-alt {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0,0,0,0.65);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.wp-popup { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.wp-popup-coords { color: #666; }
+.wp-popup input { width: 70px; }
+.wp-popup-delete { color: #c62828; background: none; border: 1px solid #e0a0a0; border-radius: 4px; padding: 3px 6px; cursor: pointer; }
+
+/* Smaller Leaflet attribution (credits stay, just much less prominent) */
+.leaflet-container .leaflet-control-attribution {
+  font-size: 9px;
+  line-height: 1.3;
+  padding: 0 4px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+a.btn { text-decoration: none; }
+
+
+/* Mission Progress */
+.mp-state { font-size: 12px; color: var(--text-dim); }
+.mp-state.flying { color: var(--green); }
+.mp-state.returning, .mp-state.landing { color: var(--orange); }
+.mp-state.complete { color: var(--accent); }
+.mp-headline {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  min-height: 1.4em; /* keeps the bar in place while the line is empty */
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.mp-headline #mp-percent { color: var(--text); }
+.mp-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+#mp-bar-fill { height: 100%; width: 0; background: var(--green); transition: width 0.4s; }
+.mp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.mp-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.mp-item label {
+  font-size: 11px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mp-item .val { font-size: 18px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.mp-item .sub { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+
+/* console additions for the borrowed map (no inline styles: the page's CSP forbids them) */
+.home-pin { width: 26px; height: 26px; border-radius: 50%; background: #fbbf24; color: #111; display: flex; align-items: center;
+  justify-content: center; font-size: 15px; font-weight: 800; border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.3); box-sizing: border-box; }
+.drone-pin { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 6px rgba(248,113,113,0.8)); }
+.drone-pin svg { width: 26px; height: 26px; }
+.drone-pin.approx { opacity: .7; }
+.follow-control a.disabled { color: #ccc; cursor: not-allowed; }
+#map-container { position: relative; }
+.map-note { position: absolute; left: 50%; transform: translateX(-50%); bottom: 22px; z-index: 1000; font-size: 11px; padding: 2px 8px;
+  border-radius: 9px; background: rgba(15,17,23,.78); color: #e5e7eb; pointer-events: none; white-space: nowrap; }
+.map-legend { display: flex; gap: 12px; font-size: 11px; color: var(--text-dim); margin: -6px 0 8px; }
+.map-legend i { display: inline-block; width: 14px; height: 3px; vertical-align: 3px; margin-right: 4px; }
+.map-legend .lp { background: #4a9eff; } .map-legend .ls { background: #a78bfa; } .map-legend .lf { background: #fb923c; }
+.planbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.planbar input { width: 64px; font-size: 13px; padding: 3px 6px; color: var(--text); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; }
+.wp-row { grid-template-columns: 28px minmax(0, 1fr) 70px 60px 24px; gap: 6px; padding: 4px 8px; }
+#waypoint-list { max-height: 210px; }
+#t-link { margin: 8px 0 0; }
+.telem-card .battery-bar { margin: 4px 0; }
+#mp-mismatch { margin: 8px 0 0; }
+/* camera: whole middle width; sensors in a strip under it */
+.camgrid { grid-template-columns: 1fr; }
+.telem-grid.sensors { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .telem-grid.sensors { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.camwrap:fullscreen { aspect-ratio: auto; border-radius: 0; }
+.camwrap:fullscreen img { object-fit: contain; }

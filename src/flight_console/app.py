@@ -24,6 +24,7 @@ from .guard import Guard
 from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
 from .missions import GEN_PARAMS, PATHS, Missions
+from .progress import MissionProgress
 from .proc import clean_env
 from .recorder_ctl import RecorderControl
 from .sessions import describe, list_sessions, session_path
@@ -58,6 +59,8 @@ class Console:
         self.slam = Slam(cfg, self.events, busy=lambda: self.recorder.status()["recording"]
                          or bool(self.vehicle.v.get("armed")))
         self.vehicle.arm_listeners += [self.recorder.on_arm, self.guard.on_arm]
+        self.progress = MissionProgress()
+        self._prog = (0.0, None)
 
     def start(self) -> None:
         self.events.add("console", "flight console started", "info")
@@ -79,13 +82,29 @@ class Console:
         if self.fc:
             self.fc.stop()
 
+    def mission_progress(self) -> dict | None:
+        """The next flight's mission progress (shared by all pages, at most 5 times a second)."""
+        now = time.time()
+        if now - self._prog[0] < 0.2:
+            return self._prog[1]
+        mid = self.missions.staged_id
+        try:
+            key = (mid, self.missions._path(mid).stat().st_mtime) if mid else None
+        except (OSError, FileNotFoundError):
+            key = None
+        if key != self.progress.plan_key:
+            m = self.missions.staged() if key else None
+            self.progress.set_plan(key, m["waypoints"] if m else [], self.missions.to_plan(mid) if m else None)
+        self._prog = (now, self.progress.update(self.vehicle.v, now))
+        return self._prog[1]
+
     def status(self) -> dict:
         st = self.missions.staged()
         return {"recorder": self.recorder.status(), "guard": self.guard.status(),
                 "camera": self.camera.status() if self.camera else None,
                 "fc": dict(self.fc.status) if self.fc else None,
                 "slam": self.slam.status(),
-                "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints")}
+                "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints", "cruiseSpeed")}
                 if st else None,
                 "sim_key": bool(self.missions.sim.key), "sim_url": self.missions.sim.url}
 
@@ -113,13 +132,15 @@ def allowed(host: str | None, nets: list) -> bool:
 MAX_BODY = 8 * 1024 * 1024
 _BASE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    # map tiles: OpenStreetMap's tile policy wants a Referer; other sites get only this page's origin
+    "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "DENY",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), serial=(), payment=()",
 }
 # the console page: own files only, no inline script, no style attributes
-_CSP_CONSOLE = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+_CSP_CONSOLE = ("default-src 'self'; script-src 'self'; style-src 'self'; "
+                "img-src 'self' data: blob: https://server.arcgisonline.com https://*.tile.openstreetmap.org; "
                 "connect-src 'self' ws://{host} wss://{host}; object-src 'none'; base-uri 'none'; "
                 "form-action 'self'; frame-ancestors 'none'")
 # AeroSLAM's 3D viewer (made by aeroslam): inline module script, three.js from jsdelivr, web workers
@@ -418,8 +439,19 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
                 fail(ValueError("that take-off position is not available now"), 409)
             home = match[0]
         try:
+            if body.get("preview"):                          # onto the map, to edit before saving
+                return console.missions.generate_preview(body.get("params") or {}, home)
             return console.missions.generate(body.get("params") or {}, home, who(request),
                                              simulate=bool(body.get("simulate", True)))
+        except ValueError as e:
+            fail(e)
+
+    @app.post("/api/missions/plan")
+    def save_planned(request: Request, body: dict = Body(...)):
+        """A mission set on the map (clicked, or generated and edited): saved as a record, made the
+        next flight, and simulated."""
+        try:
+            return console.missions.save_planned(body, who(request), simulate=bool(body.get("simulate", True)))
         except ValueError as e:
             fail(e)
 
@@ -599,7 +631,8 @@ async def run_client(console: Console, sock: WebSocket, client: str, link: LinkS
                 last["tick"] = now
                 await send({"type": "tick", "srv_t": now, "level": level, "pinned": link.pinned,
                             "rtt": round(link.rtt_ms) if link.rtt_ms is not None else None,
-                            "v": v.snapshot(essential_only=level == "critical")})
+                            "v": v.snapshot(essential_only=level == "critical"),
+                            "progress": console.mission_progress()})
             if now - last["track"] >= p["track_s"]:
                 last["track"] = now
                 pts = v.track_since(track_t, 2000)

@@ -7,6 +7,7 @@
 <!-- Same family as sim.aeromosaix.cloud and slam.aeromosaix.cloud: their tokens, top bar, flat panels, theme toggle. -->
 <script src="/static/theme.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 1 15 13H1z%22 fill=%22%234a9eff%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -32,31 +33,46 @@
   <!-- ============================================================ left: flight, guard, recorder -->
   <div class="col-left">
     <section class="panel" aria-labelledby="h-flight">
-      <div class="panel-header-row"><h2 id="h-flight">Flight</h2><span class="badge" id="fl-age"></span></div>
-      <div class="telem-grid three" id="flight-grid">
-        <div class="telem-card"><label>Mode</label><span class="val small" id="v-mode">--</span></div>
-        <div class="telem-card"><label>Armed</label><span class="val small" id="v-armed">--</span></div>
-        <div class="telem-card"><label>State</label><span class="val small" id="v-landed">--</span></div>
-        <div class="telem-card"><label>Alt (local)</label><span class="val num" id="v-alt">--</span></div>
-        <div class="telem-card"><label>Speed</label><span class="val num" id="v-gs">--</span></div>
-        <div class="telem-card"><label>Climb</label><span class="val num" id="v-climb">--</span></div>
-        <div class="telem-card"><label>Heading</label><span class="val num" id="v-hdg">--</span></div>
-        <div class="telem-card"><label>Roll / pitch</label><span class="val num small" id="v-att">--</span></div>
-        <div class="telem-card"><label>Range</label><span class="val num" id="v-range">--</span></div>
-        <div class="telem-card"><label>Battery</label><span class="val num small" id="v-bat">--</span></div>
-        <div class="telem-card"><label>GPS</label><span class="val num small" id="v-gps">--</span></div>
-        <div class="telem-card"><label>EKF</label><span class="val small" id="v-ekf">--</span></div>
-        <div class="telem-card"><label>Heartbeat</label><span class="val num small" id="v-hb">--</span></div>
-        <div class="telem-card"><label>FC loss</label><span class="val num small" id="v-loss">--</span></div>
-        <div class="telem-card"><label>Flight</label><span class="val num small" id="v-flight">--</span></div>
+      <div class="panel-header-row"><h2 id="h-flight">Telemetry</h2><span class="badge" id="fl-age"></span></div>
+      <!-- the simulator's Telemetry panel (mission_simulator index.html), with PX4's real values -->
+      <div class="telem-grid" id="flight-grid">
+        <div class="telem-card"><label>Flight Mode</label><span id="t-mode" class="val">--</span></div>
+        <div class="telem-card"><label>Drone Motors</label><span id="t-armed" class="val status-disarmed">OFF</span></div>
+        <div class="telem-card"><label>Altitude (m)</label><span id="t-alt" class="val num">--</span></div>
+        <div class="telem-card"><label>Ground Speed (m/s)</label><span id="t-gspeed" class="val num">--</span></div>
+        <div class="telem-card"><label>Heading (°)</label><span id="t-heading" class="val num">--</span></div>
+        <div class="telem-card"><label title="PX4's throttle output (VFR_HUD)">Throttle (%)</label><span id="t-throttle" class="val num">--</span></div>
+        <div class="telem-card wide"><label>Attitude</label>
+          <canvas id="attitude-canvas" width="200" height="200" aria-label="Artificial horizon"></canvas>
+          <span id="t-attitude-vals" class="val small">Roll: --° / Pitch: --° / Yaw: --°</span></div>
+        <div class="telem-card"><label>Battery</label>
+          <div class="battery-bar"><div id="t-battery-fill" class="fill"></div></div>
+          <span id="t-battery" class="val num">--%</span>
+          <span id="t-battery-time" class="val small">-- V</span></div>
+        <div class="telem-card"><label>Vertical Speed (m/s)</label><span id="t-vz" class="val num">--</span></div>
+        <div class="telem-card"><label>GPS Location</label><span id="t-pos" class="val small">---, ---</span></div>
+        <div class="telem-card"><label>GPS Fix</label><span id="t-gps" class="val num">--</span></div>
       </div>
-      <canvas class="spark" id="spark" aria-label="Altitude and speed, last 10 minutes"></canvas>
+      <p class="small dim" id="t-link"></p>
       <div class="row mt">
         <button class="btn btn-sm gated" type="button" disabled
           title="Arming sends a command to PX4. Proposed in flight_console ADR 0002 (confirmation step, checks, SITL tests); not enabled until signed off.">Arm … (not enabled)</button>
         <span class="note m0">Arm with the RC transmitter or QGroundControl.</span>
       </div>
       <p class="note" id="v-unhealthy"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-prog">
+      <div class="panel-header-row"><h2 id="h-prog">Mission Progress</h2><span id="mp-state" class="mp-state">No mission</span></div>
+      <div class="mp-headline"><span id="mp-target"></span><span id="mp-percent">0%</span></div>
+      <div class="mp-bar" role="progressbar" aria-label="Route completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="mp-bar-fill"></div></div>
+      <div class="mp-grid">
+        <div class="mp-item"><label>Next waypoint</label><span id="mp-next-dist" class="val">--</span><span id="mp-next-time" class="sub">--</span></div>
+        <div class="mp-item"><label>Mission remaining</label><span id="mp-rem-dist" class="val">--</span><span id="mp-rem-time" class="sub">--</span></div>
+        <div class="mp-item"><label>Flight time</label><span id="mp-flight-time" class="val">--</span></div>
+        <div class="mp-item"><label>Distance flown</label><span id="mp-flown" class="val">--</span><span id="mp-route" class="sub">--</span></div>
+      </div>
+      <p class="warn-text small" id="mp-mismatch" hidden></p>
     </section>
 
     <section class="panel" aria-labelledby="h-guard">
@@ -129,8 +145,8 @@
         </div>
       </details>
       <div class="row mt">
-        <button class="btn btn-primary" id="gen-go" type="button">Generate &amp; simulate</button>
-        <span class="small dim" id="gen-msg">The new mission becomes the next flight; its .plan is for QGroundControl.</span>
+        <button class="btn btn-primary" id="gen-go" type="button" title="Random waypoints onto the map, to edit; then Simulate &amp; use next">Generate onto the map</button>
+        <span class="small dim" id="gen-msg">Or click waypoints on the map. Simulate &amp; use next saves it.</span>
       </div>
       <div class="panel-header-row mt"><b class="small">Previous missions</b><span class="dim small" id="mi-count"></span></div>
       <div class="list mislist" id="mi-list"><span class="dim">Loading …</span></div>
@@ -144,11 +160,19 @@
     </section>
 
     <section class="panel" aria-labelledby="h-map">
-      <div class="panel-header-row"><h2 id="h-map">Map</h2><span class="badge" id="m-meta">local frame, north up</span></div>
-      <div class="mapwrap">
-        <canvas id="map" aria-label="Track since arming, planned mission and simulated track"></canvas>
-        <div class="legend"><span class="l-real">flown</span><span class="l-sim">simulated</span><span class="l-plan">plan</span></div>
+      <div class="panel-header-row"><h2 id="h-map">Map</h2><span class="badge" id="wp-count">0 waypoints</span></div>
+      <div class="planbar">
+        <button class="btn btn-sm btn-primary" id="plan-save" type="button" title="Save the waypoints on the map as a mission, make it the next flight and fly it in the simulator">Simulate &amp; use next</button>
+        <label class="small dim">Speed <input type="number" id="plan-speed" min="0.5" max="20" step="0.5" value="5"> m/s</label>
+        <button class="btn btn-sm" id="plan-drone-home" type="button" title="Move the take-off point (WP1) to where the drone is (GPS)">Take off at the drone</button>
+        <button class="btn btn-sm" id="plan-reset" type="button" title="Back to the next flight's mission">Undo edits</button>
+        <button class="btn btn-sm danger" id="btn-clear-wp" type="button">Clear</button>
+        <span class="small dim" id="plan-msg"></span>
       </div>
+      <p class="map-hint">Click the map to add a waypoint · drag a waypoint to move it · click the route line to insert one · right-click (or &times; below) to delete · new waypoints copy the previous height · WP1 is take-off and landing</p>
+      <div id="map-container"><div id="map"></div><div class="map-note" id="map-note" hidden></div></div>
+      <div class="map-legend"><span><i class="lp"></i>plan</span><span><i class="ls"></i>simulated</span><span><i class="lf"></i>flown</span></div>
+      <div id="waypoint-list"></div>
     </section>
     </div>
 
@@ -158,6 +182,7 @@
           <div class="seg" role="group" aria-label="Stream">
             <button type="button" data-stream="color">Colour</button><button type="button" data-stream="depth">Depth</button><button type="button" data-stream="infra1">IR</button><button type="button" data-stream="">Off</button>
           </div>
+          <button class="btn btn-sm" id="c-full" type="button" title="Show the camera full screen (Esc to leave)">&#x26F6; Full screen</button>
           <button class="btn btn-preview" id="c-preview" type="button" aria-pressed="false"
             title="Preview only, not recording: turns the camera on to look through it; nothing is saved. While a recording runs, the picture comes from the recorder instead.">&#9654; Preview</button>
         </div>
@@ -212,6 +237,8 @@
     </section>
   </div>
 </main>
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/planner.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

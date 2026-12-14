@@ -49,7 +49,7 @@ function connect() {
     switch (m.type) {
       case 'ping': ws.send(JSON.stringify({ type: 'pong', id: m.id })); break;
       case 'snapshot': onSnapshot(m); break;
-      case 'tick': S.v = { ...S.v, ...m.v }; S.level = m.level; S.rtt = m.rtt; S.lastTick = Date.now(); renderSoon(); break;
+      case 'tick': S.v = { ...S.v, ...m.v }; if (m.progress !== undefined) S.progress = m.progress; S.level = m.level; S.rtt = m.rtt; S.lastTick = Date.now(); renderSoon(); break;
       case 'track': onTrack(m); break;
       case 'status': S.status = m; renderSoon('status'); break;
       case 'system': S.system = m.system; S.rates = m.rates; renderSoon('system'); break;
@@ -178,24 +178,10 @@ function renderTick() {
   const lvl = S.level || '--';
   badge('b-link', `LINK ${lvl}${S.rtt !== null && S.rtt !== undefined ? ` · ${S.rtt} ms` : ''}`,
     !S.connected ? 'offline' : lvl === 'full' ? 'running' : lvl === 'reduced' ? 'idle' : 'warn');
-  setVal('v-mode', v.mode || '--');
-  setVal('v-armed', v.armed ? `ARMED ${dur(v.armed_for)}` : 'disarmed', v.armed ? 'bad' : '');
-  setVal('v-landed', (v.landed || '--').replace('_', ' ').toLowerCase());
-  setVal('v-alt', fmt(v.alt, 1, ' m'));
-  setVal('v-gs', fmt(v.gs, 1, ' m/s'));
-  setVal('v-climb', fmt(v.climb, 1, ' m/s'));
-  setVal('v-hdg', fmt(v.hdg ?? v.yaw, 0, '°'));
-  setVal('v-att', `${fmt(v.roll, 0, '°')} / ${fmt(v.pitch, 0, '°')}`);
-  setVal('v-range', fmt(v.range, 2, ' m'));
-  setVal('v-bat', v.bat_v ? `${fmt(v.bat_v, 2, ' V')} ${v.bat_a !== null && v.bat_a !== undefined ? fmt(v.bat_a, 1, ' A') : ''}` : 'no data');
-  setVal('v-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats`, v.gps_fix >= 3 ? 'good' : '');
-  setVal('v-ekf', v.ekf_ok === undefined ? '--' : v.ekf_ok ? (v.ekf_pos ? 'OK, position' : 'OK, attitude') : 'NOT OK', v.ekf_ok ? 'good' : 'bad');
-  setVal('v-hb', v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`, v.link_ok ? '' : 'bad');
-  setVal('v-loss', fmt(v.loss_pct, 2, ' %'), v.loss_pct > 2 ? 'warnv' : '');
-  setVal('v-flight', v.flight_no ? `#${v.flight_no}` : 'none yet');
-  $('v-unhealthy').textContent = v.unhealthy && v.unhealthy.length ? `PX4 reports unhealthy: ${v.unhealthy.join(', ')}` : '';
+  renderTelemetry(v);
   const essential = S.level === 'critical';
-  $('flight-grid').querySelectorAll('.telem-card').forEach((c, i) => c.classList.toggle('stale', essential && i > 5 && i !== 9));
+  $('flight-grid').querySelectorAll('.telem-card').forEach((c) => c.classList.toggle('stale', essential && !c.querySelector('#t-mode, #t-armed, #t-alt, #t-battery, #t-gspeed')));
+  renderProgress(S.progress);
 
   // camera overlay
   const cam = S.status.camera;
@@ -207,6 +193,95 @@ function renderTick() {
   else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
   $('cam-over').textContent = over; $('cam-over').hidden = !over;
   $('cam-hz').textContent = cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
+}
+
+// ---- Telemetry and Mission Progress: from mission_simulator telemetry.js and progress-panel.js
+let attitudeCtx = null;
+function renderTelemetry(v) {
+  $('t-mode').textContent = v.mode || '--';
+  const armed = $('t-armed');
+  armed.textContent = v.armed ? `ON · ${dur(v.armed_for)}` : 'OFF';
+  armed.className = v.armed ? 'val status-armed' : 'val status-disarmed';
+  $('t-alt').textContent = fmt(v.alt, 1);
+  $('t-gspeed').textContent = fmt(v.gs, 1);
+  $('t-heading').textContent = fmt(v.hdg ?? v.yaw, 0);
+  $('t-throttle').textContent = fmt(v.throttle, 0);
+  $('t-vz').textContent = fmt(v.climb, 1);
+  const fill = $('t-battery-fill');
+  if (v.bat_pct !== null && v.bat_pct !== undefined) {
+    const pct = Math.max(0, Math.min(100, v.bat_pct));
+    $('t-battery').textContent = `${pct}%`;
+    fill.style.width = `${pct}%`;
+    fill.style.background = pct < 20 ? '#f87171' : pct < 50 ? '#fbbf24' : '#34d399';
+  } else { $('t-battery').textContent = '--%'; fill.style.width = '0%'; }
+  $('t-battery-time').textContent = v.bat_v ? `${fmt(v.bat_v, 2)} V${v.bat_a !== null && v.bat_a !== undefined ? ` · ${fmt(v.bat_a, 1)} A` : ''}` : 'no data';
+  const fix = v.gps_fix ?? 0, g = $('t-gps');
+  g.textContent = v.gps_fix === undefined ? '--' : fix >= 2 ? `${v.sats ?? 0} satellites` : 'NO FIX';
+  g.classList.toggle('status-disarmed', v.gps_fix !== undefined && fix < 2);
+  $('t-pos').textContent = v.lat && v.lon && fix >= 2 ? `${v.lat.toFixed(6)}, ${v.lon.toFixed(6)}` : '---, ---';
+  const r = v.roll ?? 0, p = v.pitch ?? 0;
+  drawAttitude((r * Math.PI) / 180, (p * Math.PI) / 180);
+  $('t-attitude-vals').textContent = `Roll: ${fmt(v.roll, 1)}° / Pitch: ${fmt(v.pitch, 1)}° / Yaw: ${fmt(v.yaw, 1)}°`;
+  $('t-link').textContent = [`heartbeat ${v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`}`,
+    `FC loss ${fmt(v.loss_pct, 2)} %`, (v.landed || '').replace('_', ' ').toLowerCase(), v.flight_no ? `flight #${v.flight_no}` : ''].filter(Boolean).join(' · ');
+  $('t-link').classList.toggle('error', !v.link_ok);
+  $('v-unhealthy').textContent = v.unhealthy && v.unhealthy.length ? `PX4 reports unhealthy: ${v.unhealthy.join(', ')}` : '';
+}
+function drawAttitude(roll, pitch) {
+  if (!attitudeCtx) { const c = $('attitude-canvas'); if (!c) return; attitudeCtx = c.getContext('2d'); }
+  const ctx = attitudeCtx, w = 200, h = 200, cx = w / 2, cy = h / 2, r = 90;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+  ctx.translate(cx, cy); ctx.rotate(-roll);
+  const pitchPx = (pitch / (Math.PI / 2)) * r;
+  ctx.fillStyle = '#3b82f6'; ctx.fillRect(-r * 2, -r * 2 + pitchPx, r * 4, r * 2);
+  ctx.fillStyle = '#92400e'; ctx.fillRect(-r * 2, pitchPx, r * 4, r * 2);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-r, pitchPx); ctx.lineTo(r, pitchPx); ctx.stroke();
+  for (let deg = -30; deg <= 30; deg += 10) {
+    if (deg === 0) continue;
+    const py = pitchPx - (deg / 90) * r * 2, lw = deg % 20 === 0 ? 30 : 15;
+    ctx.beginPath(); ctx.moveTo(-lw, py); ctx.lineTo(lw, py); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '9px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(`${deg}`, -lw - 4, py + 3);
+  }
+  ctx.restore();
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(cx - 40, cy); ctx.lineTo(cx - 15, cy); ctx.lineTo(cx - 10, cy + 8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx + 40, cy); ctx.lineTo(cx + 15, cy); ctx.lineTo(cx + 10, cy + 8); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fillStyle = '#fbbf24'; ctx.fill();
+  ctx.strokeStyle = '#555'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+}
+const MP_STATE = { idle: 'Ready', flying: 'Flying mission', returning: 'Returning home', landing: 'Landing', complete: 'Mission complete' };
+const fmtDist = (m) => (m === null || m === undefined || !Number.isFinite(m) ? '--' : m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`);
+function fmtClock(s) {
+  if (s === null || s === undefined || !Number.isFinite(s)) return '--';
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+}
+function renderProgress(p) {
+  const state = $('mp-state');
+  const bar = (pct) => { $('mp-bar-fill').style.width = `${Math.max(0, Math.min(100, pct))}%`; document.querySelector('.mp-bar').setAttribute('aria-valuenow', String(Math.round(pct))); };
+  if (!p) {
+    state.textContent = 'No mission'; state.className = 'mp-state';
+    $('mp-target').textContent = ''; $('mp-percent').textContent = ''; bar(0);
+    for (const id of ['mp-next-dist', 'mp-next-time', 'mp-rem-dist', 'mp-rem-time', 'mp-flight-time', 'mp-flown', 'mp-route']) $(id).textContent = '--';
+    $('mp-mismatch').hidden = true;
+    return;
+  }
+  state.textContent = MP_STATE[p.state] || p.state; state.className = `mp-state ${p.state}`;
+  $('mp-target').textContent = p.state === 'idle' ? `${p.waypointCount} waypoints` : p.targetWaypoint ? `Waypoint ${p.targetWaypoint} of ${p.waypointCount}` : `All ${p.waypointCount} done`;
+  $('mp-percent').textContent = `${Math.round(p.percent)}%`; bar(p.percent);
+  const onRoute = p.targetWaypoint !== null && p.state !== 'idle';
+  $('mp-next-dist').textContent = onRoute ? fmtDist(p.toNextM) : '--';
+  $('mp-next-time').textContent = onRoute ? `ETA ${fmtClock(p.toNextS)}` : (p.state === 'idle' ? 'not started' : '--');
+  $('mp-rem-dist').textContent = p.state === 'idle' ? fmtDist(p.routeM) : fmtDist(p.remainingM);
+  $('mp-rem-time').textContent = onRoute ? `about ${fmtClock(p.remainingS)} to last waypoint` : p.state === 'idle' ? 'whole route' : 'route done';
+  $('mp-flight-time').textContent = fmtClock(p.flightS);
+  $('mp-flown').textContent = fmtDist(p.flownM);
+  $('mp-route').textContent = `route ${fmtDist(p.routeM)}`;
+  const mm = p.mismatch;
+  $('mp-mismatch').hidden = !mm;
+  if (mm) $('mp-mismatch').textContent = `PX4 holds a mission of ${mm.px4_items} items; the next flight's .plan has ${mm.plan_items}. Progress follows the .plan: upload it with QGroundControl.`;
 }
 
 function renderSensors() {
@@ -314,53 +389,10 @@ function addEvents(list) {
 }
 
 // ------------------------------------------------------------------ map (local north/east, no tiles needed)
-function drawMap() {
-  const c = $('map'); const dpr = window.devicePixelRatio || 1;
-  const W = c.clientWidth, H = c.clientHeight; if (!W) return;
-  c.width = W * dpr; c.height = H * dpr;
-  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const mis = S.status.mission;
-  const real = S.track.map((p) => [p[1], p[2]]);
-  const o = real.length ? real[0] : [0, 0];
-  const realRel = real.map(([n, e]) => [n - o[0], e - o[1]]);
-  const plan = mis && mis.route_ne ? mis.route_ne.map((p) => [p[0], p[1]]) : [];
-  const sim = (S.simTrack || []).map((p) => [p[1], p[2]]);
-  const all = [...realRel, ...plan, ...sim, [0, 0]];
-  let minN = Math.min(...all.map((p) => p[0])), maxN = Math.max(...all.map((p) => p[0]));
-  let minE = Math.min(...all.map((p) => p[1])), maxE = Math.max(...all.map((p) => p[1]));
-  const span = Math.max(maxN - minN, maxE - minE, 4) * 1.15;
-  const cn = (minN + maxN) / 2, ce = (minE + maxE) / 2;
-  const sc = Math.min(W, H) / span;
-  const X = (e) => W / 2 + (e - ce) * sc, Y = (n) => H / 2 - (n - cn) * sc;
-  // grid
-  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => s * sc > 50) || 1000;
-  g.strokeStyle = css('--border'); g.lineWidth = 1; g.beginPath();
-  for (let e = Math.floor((ce - W / 2 / sc) / step) * step; e < ce + W / 2 / sc; e += step) { g.moveTo(X(e), 0); g.lineTo(X(e), H); }
-  for (let n = Math.floor((cn - H / 2 / sc) / step) * step; n < cn + H / 2 / sc; n += step) { g.moveTo(0, Y(n)); g.lineTo(W, Y(n)); }
-  g.stroke();
-  g.fillStyle = css('--text-dim'); g.font = '11px sans-serif'; g.fillText(`grid ${step} m`, W - 70, 16); g.fillText('N ↑', 10, 16);
-  const line = (pts, color, width, dash = []) => {
-    if (pts.length < 2) return;
-    g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.beginPath();
-    pts.forEach(([n, e], i) => (i ? g.lineTo(X(e), Y(n)) : g.moveTo(X(e), Y(n)))); g.stroke(); g.setLineDash([]);
-  };
-  line(plan, css('--text-dim'), 1.5, [6, 4]);
-  plan.forEach(([n, e], i) => { g.fillStyle = css('--text-dim'); g.beginPath(); g.arc(X(e), Y(n), 4, 0, 7); g.fill(); g.fillText(`${i + 1}`, X(e) + 6, Y(n) - 6); });
-  line(sim, css('--orange'), 1.5);
-  line(realRel, css('--accent'), 2.5);
-  // home and drone
-  g.strokeStyle = css('--green'); g.lineWidth = 2; g.strokeRect(X(0) - 5, Y(0) - 5, 10, 10);
-  if (realRel.length) {
-    const [n, e] = realRel[realRel.length - 1]; const yaw = ((S.v.yaw || 0) * Math.PI) / 180;
-    g.save(); g.translate(X(e), Y(n)); g.rotate(yaw); g.fillStyle = css('--accent');
-    g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath(); g.fill(); g.restore();
-  }
-  $('m-meta').textContent = realRel.length ? `${realRel.length} points ${S.v.flight_no ? 'since arming' : 'since the console started (not armed yet)'} · north up` : 'no track yet · north up';
-}
-window.addEventListener('resize', () => { drawMap(); drawSpark(); });
-
+function drawMap() { if (typeof Planner !== 'undefined') Planner.drawOverlays(); }
+window.addEventListener('resize', () => Planner.resize());
 function drawSpark() {
-  const c = $('spark'); const dpr = window.devicePixelRatio || 1; const W = c.clientWidth, H = c.clientHeight; if (!W) return;
+  const c = $('spark'); if (!c) return; const dpr = window.devicePixelRatio || 1; const W = c.clientWidth, H = c.clientHeight; if (!W) return;
   c.width = W * dpr; c.height = H * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const h = S.history.filter((x) => x[1] !== null && x[1] !== undefined);
   if (h.length < 2) return;
@@ -473,7 +505,8 @@ function renderStaged(m) {
   // the next flight's mission is shown on the map (its plan, and its simulated track once simulated)
   $('mi-meta').textContent = m ? `next flight: ${m.name}` : 'no mission for the next flight';
   $('mi-meta').title = $('mi-meta').textContent;
-  if (!m) { S.simTrack = []; S.stagedKey = null; return; }
+  Planner.fromStatus(m);
+  if (!m) { S.simTrack = []; S.stagedKey = null; drawMap(); return; }
   const key = `${m.id}:${m.summary ? 1 : 0}`;
   if (S.stagedKey !== key) {
     S.stagedKey = key;
@@ -513,10 +546,10 @@ $('gen-go').onclick = async () => {
   localStorage.setItem('gen', JSON.stringify({ ...params, seed: undefined, home: from, lat: $('gen-lat').value, lon: $('gen-lon').value }));
   $('gen-go').disabled = true; $('gen-msg').textContent = 'Generating …';
   try {
-    const m = await cmd('missions/generate', { params, home, simulate: true });
-    $('gen-msg').textContent = m.sim && m.sim.run_id ? 'Simulating: results appear below when the run ends.'
-      : `Generated; not simulated: ${m.sim && m.sim.error ? m.sim.error : 'no simulator'}`;
-    loadMissions();
+    const g = await cmd('missions/generate', { params, home, preview: true });
+    Planner.loadGenerated(g);
+    $('gen-msg').textContent = `On the map (seed ${g.source.params.seed}): edit it there, then Simulate & use next.`;
+    $('h-map').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   } catch (e) { $('gen-msg').textContent = e.message; } finally { $('gen-go').disabled = false; }
 };
 function simLine(m) {
@@ -589,6 +622,8 @@ $('mi-file').onchange = async (e) => {
 
 // ------------------------------------------------------------------ start
 try { setStreams(JSON.parse(localStorage.getItem('streams') || '["depth"]')); } catch (e) { setStreams(['depth']); }
+Planner.init();
+$('c-full').onclick = () => { const w = document.querySelector('.camwrap'); if (document.fullscreenElement) document.exitFullscreen(); else if (w.requestFullscreen) w.requestFullscreen(); };
 connect();
 drawMap();
 

@@ -278,6 +278,86 @@ class Missions:
                 return h
         return None
 
+    def generate_preview(self, params: dict, home: dict) -> dict:
+        p = gen_params(params)
+        lat0, lon0 = self._home(home)
+        return {**random_mission(p, lat0, lon0),
+                "source": {"kind": "generated", "params": p,
+                           "home": {"lat": lat0, "lon": lon0, "from": str(home.get("from") or "entered")}}}
+
+    @staticmethod
+    def _home(home: dict) -> tuple:
+        try:
+            lat0, lon0 = float(home["lat"]), float(home["lon"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("no take-off position: choose one (drone GPS, last used, or enter it)") from None
+        if not (-85 <= lat0 <= 85 and -180 <= lon0 <= 180):
+            raise ValueError("take-off position out of range")
+        return lat0, lon0
+
+    def save_planned(self, body: dict, who: str = "", simulate: bool = True) -> dict:
+        """Waypoints from the map: WP1 is take-off and landing. Checked like the simulator's API."""
+        wps_in = body.get("waypoints")
+        if not isinstance(wps_in, list) or len(wps_in) < 2:
+            raise ValueError("a mission needs the take-off point and at least one more waypoint")
+        if len(wps_in) > 500:
+            raise ValueError("at most 500 waypoints")
+        wps = []
+        for i, w in enumerate(wps_in, 1):
+            try:
+                lat, lon, alt = float(w["lat"]), float(w["lon"]), float(w["alt"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(f"waypoint {i}: lat, lon and alt are needed") from None
+            if not (-85 <= lat <= 85 and -180 <= lon <= 180):
+                raise ValueError(f"waypoint {i}: position out of range")
+            if not (1 <= alt <= 1000):
+                raise ValueError(f"waypoint {i}: height must be 1 to 1000 m")
+            o = {"lat": round(lat, 7), "lon": round(lon, 7), "alt": round(alt, 1)}
+            for k, lo, hi in (("holdTimeS", 0, 3600), ("speedMps", 0.5, 20), ("acceptRadiusM", 0, 100)):
+                if w.get(k) not in (None, "", 0):
+                    try:
+                        val = float(w[k])
+                    except (TypeError, ValueError):
+                        raise ValueError(f"waypoint {i}: {k} must be a number") from None
+                    if not (lo <= val <= hi):
+                        raise ValueError(f"waypoint {i}: {k} must be {lo} to {hi}")
+                    o[k] = round(val, 1)
+            wps.append(o)
+        try:
+            speed = float(body.get("cruiseSpeed") or 5)
+        except (TypeError, ValueError):
+            raise ValueError("cruise speed must be a number") from None
+        if not (0.5 <= speed <= 20):
+            raise ValueError("cruise speed must be 0.5 to 20 m/s")
+        n1, e1 = ned_from(wps[0]["lat"], wps[0]["lon"], wps[1]["lat"], wps[1]["lon"])
+        heading = round(math.degrees(math.atan2(e1, n1)) % 360) if math.hypot(n1, e1) > 0.5 else 0
+        src = body.get("source") if isinstance(body.get("source"), dict) else {}
+        source = {"kind": "planned"}
+        if src.get("kind") == "generated":                    # generated, then perhaps edited on the map
+            try:
+                source = {"kind": "generated", "params": gen_params(src.get("params")),
+                          "home": {"lat": wps[0]["lat"], "lon": wps[0]["lon"],
+                                   "from": str((src.get("home") or {}).get("from") or "entered")[:20]},
+                          "edited": bool(src.get("edited"))}
+            except ValueError:
+                source = {"kind": "planned"}
+        else:
+            source["home"] = {"lat": wps[0]["lat"], "lon": wps[0]["lon"], "from": "map"}
+        legs = sum(math.dist(ned_from(wps[0]["lat"], wps[0]["lon"], a["lat"], a["lon"]),
+                             ned_from(wps[0]["lat"], wps[0]["lon"], b["lat"], b["lon"])) for a, b in zip(wps, wps[1:]))
+        name = " ".join(str(body.get("name") or "").split())[:80] or \
+            f"{len(wps) - 1} waypoints · {legs:.0f} m route · {max(w['alt'] for w in wps):g} m up · {speed:g} m/s" \
+            + (" (edited)" if source.get("edited") else "")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        m = {"id": f"map-{stamp}-{random.randrange(1000, 9999)}", "created": time.time(), "created_by": who,
+             "name": name, "source": source, "waypoints": wps, "cruiseSpeed": speed, "launchHeadingDeg": heading,
+             "route_ne": [ned_from(wps[0]["lat"], wps[0]["lon"], w["lat"], w["lon"]) + (w["alt"],) for w in wps],
+             "summary": None, "sim_track": [], "sim": None}
+        self.save(m)
+        self.events.add("missions", f"mission saved from the map: {name}" + (f" (by {who})" if who else ""), "info")
+        self.stage(m["id"], who)
+        return self.simulate(m["id"], who) if simulate else m
+
     def generate(self, params: dict, home: dict, who: str = "", simulate: bool = True) -> dict:
         p = gen_params(params)
         try:

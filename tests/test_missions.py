@@ -164,3 +164,46 @@ def test_generate_without_simulator_key_still_saves(cfg):
     m = Missions(cfg, EventLog())
     out = m.generate({"waypoints": 2, "seed": 3}, {"lat": LAT0, "lon": LON0}, "t")
     assert out["sim"]["status"] == "not sent" and "API key" in out["sim"]["error"] and m.staged_id == out["id"]
+
+
+def test_mission_progress_follows_px4_mission_items(cfg):
+    from flight_console.progress import MissionProgress
+    m = Missions(cfg, EventLog())
+    rec = m.save_planned({"waypoints": WPS, "cruiseSpeed": 5}, "t", simulate=False)
+    pr = MissionProgress()
+    pr.set_plan(("k", 1), rec["waypoints"], m.to_plan(rec["id"]))
+    assert pr.update({"armed": False, "mode": "LOITER"})["state"] == "idle"
+    plan_items = len(json.loads(m.to_plan(rec["id"]))["mission"]["items"])
+    # flying to the 3rd waypoint (its NAV_WAYPOINT item), halfway along leg 2
+    seq = [i for i, it in enumerate(json.loads(m.to_plan(rec["id"]))["mission"]["items"]) if it["command"] == 16][2]
+    v = {"armed": True, "mode": "MISSION", "gps_fix": 3, "lat": LAT0 + 0.0001, "lon": LON0 + 0.00005, "wp": seq, "wp_total": plan_items}
+    p = pr.update(v, now=100.0)
+    assert p["state"] == "flying" and p["targetWaypoint"] == 3 and p["mismatch"] is None
+    assert 4.5 < p["toNextM"] < 5.5 and 40 < p["percent"] < 80
+    p = pr.update({**v, "mode": "RTL", "wp_total": plan_items + 2}, now=110.0)
+    assert p["state"] == "returning" and p["targetWaypoint"] is None and p["percent"] == 100
+    assert p["mismatch"] == {"px4_items": plan_items + 2, "plan_items": plan_items}
+    assert pr.update({**v, "armed": False}, now=120.0)["state"] == "complete"
+
+
+def test_save_planned_checks_and_names(cfg):
+    m = Missions(cfg, EventLog())
+    with pytest.raises(ValueError, match="at least one more"):
+        m.save_planned({"waypoints": WPS[:1]}, simulate=False)
+    with pytest.raises(ValueError, match="height"):
+        m.save_planned({"waypoints": [WPS[0], dict(WPS[1], alt=0)]}, simulate=False)
+    gen = {"kind": "generated", "params": {"waypoints": 2, "seed": 9}, "home": {"from": "field"}, "edited": True}
+    rec = m.save_planned({"waypoints": WPS, "cruiseSpeed": 3, "source": gen}, "tester", simulate=False)
+    assert rec["source"]["kind"] == "generated" and rec["source"]["edited"] and rec["source"]["params"]["seed"] == 9
+    assert rec["name"].startswith("2 waypoints") and rec["name"].endswith("(edited)") and m.staged_id == rec["id"]
+    assert rec["launchHeadingDeg"] == 0 and rec["waypoints"][1]["holdTimeS"] == 2
+
+
+def test_mission_progress_idle_without_gps_and_unknown_total(cfg):
+    from flight_console.progress import MissionProgress
+    m = Missions(cfg, EventLog())
+    rec = m.save_planned({"waypoints": WPS, "cruiseSpeed": 5}, simulate=False)
+    pr = MissionProgress()
+    pr.set_plan(1, rec["waypoints"], m.to_plan(rec["id"]))
+    p = pr.update({"armed": False, "mode": "LOITER", "gps_fix": 0, "wp": 0, "wp_total": 65535})
+    assert p["percent"] == 0 and p["mismatch"] is None and p["remainingM"] == 0

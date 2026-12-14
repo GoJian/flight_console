@@ -27,20 +27,32 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   `~/Flight_Data/console/guard/rules.yaml` (first copied from vsa_guard's reviewed
   `config/rules.yaml`, which stays as it is); every earlier version is in `history/`, and
   `changes.jsonl` says who changed what, when and why. Each guard start logs the rules version.
-- **Camera & sensors:** colour, depth or infrared from the recorder's own ROS 2 topics, or the
-  **Preview** camera when nothing records (preview only, nothing saved); beside it the depth camera,
-  stream rates, IMU rate, GPS, range finder and estimator.
-- **Map:** the flight's track, the staged mission and its simulated track, in local metres (no map
-  tiles, works offline).
+- **Telemetry** and **Mission Progress:** the mission simulator's panels (mode, motors, altitude,
+  speeds, heading, throttle, artificial horizon, battery, GPS) with PX4's real values. Progress is
+  the simulator's `mission-progress.js` ported to `progress.py`: which waypoint PX4 flies to
+  (MISSION_CURRENT mapped through the next flight's `.plan` items), distance and time to it and to
+  the end, % done, flight time, distance flown; it warns when PX4 holds a mission of another size.
+- **Camera & sensors:** the middle column's full width (and **Full screen**): colour, depth or
+  infrared from the recorder's own ROS 2 topics, or the **Preview** camera when nothing records
+  (preview only, nothing saved); under it the depth camera, stream rates, IMU, GPS, range finder and
+  estimator.
+- **Map:** the mission simulator's map and planner (Leaflet 1.9.4, vendored in `static/vendor`;
+  satellite or street tiles from Esri / OpenStreetMap when the browser has internet, else a note and
+  everything but the tiles). Click to add a waypoint, drag to move, click the route to insert,
+  right-click or × to delete, height and hold per waypoint; WP1 (H) is take-off and landing.
+  **Take off at the drone** moves WP1 to the drone's GPS position; ◎ shows and follows the drone.
+  **Simulate & use next** saves the plan as a mission record, makes it the next flight and flies it
+  in the simulator. Drawn on it: the drone (heading arrow), its track since arming, the next
+  flight's simulated track. Unsaved edits survive a page reload (kept in that browser).
 - **Sessions:** the latest few (more on request), each with AeroSLAM, map upload, flight report and
   **Delete** (asks first; refused while it is recorded or processed; removes its flight report and
   updates flight_recorder's index).
 - **AeroSLAM:** processes finished sessions on the drone (and uploads them to the map service),
   with progress and a link to the 3D viewer.
 - **Missions:** choose how many waypoints, how far, how high and how fast (more: take-off point,
-  route, height variation, waiting, seed) and **Generate & simulate**: the console makes a random
-  mission around the take-off point, flies it on sim.aeromosaix.cloud and makes it the next flight
-  (shown on the map with its simulated track; `.plan` for QGroundControl). Every mission is kept as a
+  route, height variation, waiting, seed) and **Generate onto the map**: a random mission around the
+  take-off point, to edit on the map before **Simulate & use next** flies it on sim.aeromosaix.cloud
+  and makes it the next flight (`.plan` for QGroundControl). Every mission is kept as a
   record (settings and seed, simulated result, flights that used it). After the flight a report of
   real against simulated, and a re-fly in the simulator. Simulator runs and `.plan` files can still
   be imported. Take-off point: the drone's GPS (3D fix), the last one used, `missions.home` in the
