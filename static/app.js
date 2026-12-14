@@ -510,6 +510,7 @@ function renderStaged(m) {
   // the next flight's mission is shown on the map (its plan, and its simulated track once simulated)
   $('mi-meta').textContent = m ? `next flight: ${m.name}` : 'no mission for the next flight';
   $('mi-meta').title = $('mi-meta').textContent;
+  if (S.status.sim_url && /^https?:\/\//.test(S.status.sim_url)) $('sim-link').href = S.status.sim_url;
   Planner.fromStatus(m);
   if (!m) { S.simTrack = []; S.stagedKey = null; drawMap(); return; }
   const key = `${m.id}:${m.summary ? 1 : 0}`;
