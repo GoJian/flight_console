@@ -9,7 +9,7 @@
   const canvas = $('lm-canvas');
   if (!canvas) return;
   const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
-  const V = { meta: null, n: 0, etag: null, status: null, visible: true, busy: false, mode: '3d',
+  const V = { meta: null, n: 0, etag: null, status: null, visible: true, busy: false, mode: '3d', live: false,
               yaw: -Math.PI / 2 - 0.6, pitch: 0.75, dist: 28, userTurned: false, userZoomed: false, fit: 28 };
 
   // ---- shaders ------------------------------------------------------------------------------------
@@ -88,7 +88,7 @@
   }
 
   async function fetchView() {
-    if (V.busy || !V.visible || document.hidden || !V.status) return;
+    if (V.busy || !V.live || !V.visible || document.hidden || !V.status) return;
     V.busy = true;
     try {
       const r = await fetch('/api/live_map/view', { cache: 'no-store', headers: V.etag ? { 'If-None-Match': V.etag } : {} });
@@ -97,6 +97,7 @@
         const { meta, q } = parse(await r.arrayBuffer());
         V.meta = meta; V.n = meta.n; V.zr = heightRange(q); V.fit = fitDistance(q, meta);
         if (!V.userZoomed) V.dist = V.fit;
+        odometry(meta);
         if (gl) { gl.bindBuffer(gl.ARRAY_BUFFER, ptsBuf); gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW); }
         draw();
       } else if (r.status === 204) { V.meta = null; V.n = 0; draw(); }
@@ -159,9 +160,15 @@
     // path flown, home, landing spots
     const trail = []; for (const p of m.trail || []) trail.push(...rel(p[0], p[1], p[2]));
     lines(mvp, trail, [0.98, 0.75, 0.14, 1], gl.LINE_STRIP);
+    // odometry frame at its origin (where odometry started): x red, y green, z blue, 1 m
     const h0 = rel(0, 0, 0);
-    lines(mvp, [h0[0] - 0.6, h0[1], h0[2], h0[0] + 0.6, h0[1], h0[2], h0[0], h0[1] - 0.6, h0[2], h0[0], h0[1] + 0.6, h0[2]],
-          [0.9, 0.9, 0.95, 1], gl.LINES);
+    lines(mvp, [...h0, h0[0] + 1, h0[1], h0[2]], [0.94, 0.27, 0.27, 1], gl.LINES);
+    lines(mvp, [...h0, h0[0], h0[1] + 1, h0[2]], [0.13, 0.77, 0.37, 1], gl.LINES);
+    lines(mvp, [...h0, h0[0], h0[1], h0[2] + 1], [0.23, 0.51, 0.96, 1], gl.LINES);
+    // the path's height: thin drops from every 10th odometry sample to the origin's level
+    const drops = [], tr = m.trail || [];
+    for (let i = 0; i < tr.length; i += 10) { const p = rel(tr[i][0], tr[i][1], tr[i][2]); drops.push(...p, p[0], p[1], h0[2]); }
+    lines(mvp, drops, [0.98, 0.75, 0.14, 0.35], gl.LINES);
     (m.sites || []).forEach((s, i) => {
       const c = rel(s.x, s.y, s.z);
       lines(mvp, circle(c, 1.0, c[2] + 0.05), i === 0 ? [0.13, 0.9, 0.4, 1] : [0.13, 0.6, 0.3, 1], gl.LINE_STRIP);
@@ -175,6 +182,28 @@
     lines(mvp, [...tip, ...bl, ...d, ...br, ...tip], [1, 1, 1, 1], gl.LINE_STRIP);
     const hz = m.hazards || {};
     if (hz.down_m != null) lines(mvp, [...d, d[0], d[1], d[2] - hz.down_m], [1, 1, 1, 0.6], gl.LINES);
+    odometry(m);
+  }
+
+  // odometry readout: position in the odometry frame, heading, speed over the last second of path
+  function odometry(m) {
+    const p = m.pose, el = $('lm-odo');
+    if (!p) { el.textContent = ''; return; }
+    const tr = m.trail || [];
+    let sp = '';
+    if (tr.length > 1 && tr[0].length > 3) {
+      const a = tr[Math.max(0, tr.length - 11)], b = tr[tr.length - 1], dt = b[3] - a[3];
+      if (dt > 0.2) sp = `  ${(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / dt).toFixed(1)} m/s`;
+    }
+    const st = V.status || {};
+    el.textContent = `odometry ${st.tracking || ''}${st.vo_hz ? ` ${Math.round(st.vo_hz)} Hz` : ''}\n`
+      + `x ${p.x.toFixed(2)}  y ${p.y.toFixed(2)}  z ${p.z.toFixed(2)} m\n`
+      + `heading ${((p.yaw_deg || 0) % 360).toFixed(0)}°  path ${pathLen(tr).toFixed(1)} m${sp}`;
+  }
+  function pathLen(tr) {
+    let s = 0;
+    for (let i = 1; i < tr.length; i++) s += Math.hypot(tr[i][0] - tr[i - 1][0], tr[i][1] - tr[i - 1][1], tr[i][2] - tr[i - 1][2]);
+    return s;
   }
 
   // ---- interaction -----------------------------------------------------------------------------------
@@ -239,19 +268,25 @@
 
   // Called by app.js with each status update (about once a second).
   window.LiveMapPanel = {
+    live(on) {                     // Live Preview switch (app.js): off = no fetching, no drawing
+      V.live = !!on;
+      if (V.live) { V.etag = null; fetchView(); } else { V.meta = null; V.n = 0; draw(); $('lm-odo').textContent = ''; }
+      this.status(V.status);
+    },
     status(lm) {
       V.status = lm || null;
       cards(V.status);
       const over = $('lm-over');
       if (!gl) { over.textContent = 'This browser has no WebGL: the 3D map cannot be shown.'; over.hidden = false; return; }
       let msg = '';
-      if (!lm) msg = 'Live map not running (live-map.service)';
+      if (!V.live) msg = lm ? 'Live Preview off: the live map keeps mapping; press Live Preview to see it' : 'Live map not running (live-map.service)';
+      else if (!lm) msg = 'Live map not running (live-map.service)';
       else if (!lm.keeper) msg = 'Map keeper not running';
       else if (!lm.pose) msg = 'Waiting for a position from visual odometry …';
       over.textContent = msg; over.hidden = !msg;
       $('lm-hz').textContent = lm ? `${(lm.points || 0).toLocaleString()} pts · map ${Math.round(lm.map_hz || 0)} Hz` : '';
       $('lm-wrap').title = lm && lm.problems && lm.problems.length ? lm.problems.join('\n') : '';
-      if (lm && lm.keeper) fetchView(); else { V.meta = null; draw(); }
+      if (lm && lm.keeper && V.live) fetchView(); else { V.meta = null; draw(); $('lm-odo').textContent = ''; }
     },
   };
 })();

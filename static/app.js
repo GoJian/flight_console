@@ -137,20 +137,34 @@ document.addEventListener('click', async (e) => {
   if (b.dataset.stream !== undefined) setStreams(b.dataset.stream ? [b.dataset.stream] : []);
 });
 $('r-auto').onchange = (e) => cmd('recorder/auto', { enabled: e.target.checked });
+// Live Preview: one switch for the camera picture and the live 3D map on the page (shared by all pages,
+// like the preview camera it also starts when the live map is not running). Off: no video is asked for
+// (the drone stops encoding it) and the map view is not fetched or drawn.
 $('c-preview').onclick = async (e) => {
   const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
   const st = await cmd('camera/preview', { on }); if (S.status) S.status.camera = st; setPreview(st.preview_on); renderSoon('status');
 };
 function setPreview(on) {
+  on = !!on;
+  if (S.live === on) return;
+  S.live = on;
   const b = $('c-preview'); b.setAttribute('aria-pressed', on ? 'true' : 'false');
-  b.innerHTML = on ? '&#9632; Preview on' : '&#9654; Preview';
+  b.innerHTML = on ? '&#9632; Live Preview on' : '&#9654; Live Preview';
+  applyStreams();
+  if (window.LiveMapPanel) window.LiveMapPanel.live(on);
 }
 $('pin').onchange = (e) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'pin', level: e.target.value || null })); };
 
-function setStreams(list) {
-  S.streams = list;
+function setStreams(list) {        // the stream chosen; it is shown only while Live Preview is on
+  S.choice = list;
   try { localStorage.setItem('streams', JSON.stringify(list)); } catch (e) { /* ignore */ }
   document.querySelectorAll('[data-stream]').forEach((x) => x.classList.toggle('on', (x.dataset.stream || '') === (list[0] || '')));
+  applyStreams();
+}
+function applyStreams() {
+  const list = S.live ? (S.choice || []) : [];
+  if (JSON.stringify(list) === JSON.stringify(S.streams)) return renderSoon();
+  S.streams = list;
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'video', streams: list }));
   renderSoon();
 }
@@ -187,10 +201,11 @@ function renderTick() {
   // camera overlay
   const cam = S.status.camera;
   let over = '';
-  if (!S.streams.length) over = 'Camera off';
+  if (!S.live) over = 'Live Preview off: press Live Preview to see the camera and the 3D map';
+  else if (!S.streams.length) over = 'Camera off';
   else if (S.level === 'telemetry' || S.level === 'critical') over = `Video paused: the link is at "${S.level}", telemetry first.`;
   else if (!cam || !cam.bridge) over = 'Camera bridge not running (ROS 2)';
-  else if (!cam.live) over = cam.preview_on ? 'Waiting for the camera …' : 'No camera stream. Press Preview to look, or start a recording.';
+  else if (!cam.live) over = 'Waiting for the camera …';
   else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
   $('cam-over').textContent = over; $('cam-over').hidden = !over;
   $('cam-hz').textContent = cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';

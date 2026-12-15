@@ -187,7 +187,7 @@
           </div>
           <button class="btn btn-sm" id="c-full" type="button" title="Show the camera full screen (Esc to leave)">&#x26F6; Full screen</button>
           <button class="btn btn-preview" id="c-preview" type="button" aria-pressed="false"
-            title="Preview only, not recording: turns the camera on to look through it; nothing is saved. While a recording runs, the picture comes from the recorder instead.">&#9654; Preview</button>
+            title="Live Preview: shows the camera picture and the live 3D map on this page. Off saves the drone's CPU (no video is encoded) and this device's. Nothing is saved, and the live map keeps mapping either way. Without the live map running it turns the camera on to look through.">&#9654; Live Preview</button>
         </div>
       </div>
       <div class="recbar" role="group" aria-label="Recorder">
@@ -223,7 +223,8 @@
           <div class="seg" role="group" aria-label="Map view"><button type="button" data-lmview="3d" class="on">3D</button><button type="button" data-lmview="top">Top</button></div>
           <button class="btn btn-sm" id="lm-full" type="button" title="Show the map full screen (Esc to leave)">&#x26F6;</button>
         </div>
-        <div class="lmlegend"><span><i class="lg-lo"></i>low</span><span><i class="lg-hi"></i>high</span><span><i class="lg-site"></i>landing spot</span><span><i class="lg-trail"></i>path</span></div>
+        <div class="lmlegend"><span><i class="lg-lo"></i>low</span><span><i class="lg-hi"></i>high</span><span><i class="lg-site"></i>landing spot</span><span><i class="lg-trail"></i>odometry path</span><span><i class="lg-ax"></i>x y z</span></div>
+        <div class="lmodo" id="lm-odo"></div>
       </div>
       <div class="telem-grid sensors" id="lm-cards">
         <div class="telem-card"><label>Live map</label><span class="val small" id="lm-track">--</span></div>
@@ -241,7 +242,7 @@
   <div class="col-right">
     <section class="panel" aria-labelledby="h-sys">
       <div class="panel-header-row"><h2 id="h-sys">Drone Computer</h2><span class="badge" id="s-mode"></span></div>
-      <div class="telem-grid three">
+      <div class="telem-grid three tl">
         <div class="telem-card"><label>CPU</label><span class="val num" id="s-cpu">--</span></div>
         <div class="telem-card"><label>GPU</label><span class="val num" id="s-gpu">--</span></div>
         <div class="telem-card"><label>Memory</label><span class="val num" id="s-mem">--</span></div>
