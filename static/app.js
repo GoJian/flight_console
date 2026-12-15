@@ -286,7 +286,7 @@ function renderProgress(p) {
   $('mp-route').textContent = `route ${fmtDist(p.routeM)}`;
   const mm = p.mismatch;
   $('mp-mismatch').hidden = !mm;
-  if (mm) $('mp-mismatch').textContent = `PX4 holds a mission of ${mm.px4_items} items; the next flight's .plan has ${mm.plan_items}. Progress follows the .plan: upload it with QGroundControl.`;
+  if (mm) $('mp-mismatch').textContent = `PX4 holds a mission of ${mm.px4_items} items; the next flight's .plan has ${mm.plan_items}. Progress follows the .plan: upload it (Upload to PX4 \u2026 by the mission, or QGroundControl).`;
 }
 
 function renderSensors() {
@@ -589,11 +589,12 @@ async function loadMissions() {
       const next = d.staged === m.id, simulable = !(m.summary && m.summary.flightTimeS) && !(m.sim && m.sim.run_id && !['failed', 'timeout', 'cancelled'].includes(m.sim.status));
       const when = m.created ? new Date(m.created * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
       const src = m.source && m.source.kind === 'sim_run' ? 'simulator run' : m.source && m.source.kind === 'generated' ? `seed ${esc(m.source.params.seed)}` : '';
-      return `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}${next ? '<span class="tag next">next flight</span>' : ''}${m.flown && m.flown.length ? `<span class="tag flown" title="${esc(m.flown.join(', '))}">flown ${m.flown.length}×</span>` : ''}</span>
+      return `<div class="item"><div class="row spread"><span class="t">${esc(m.name)}${next ? '<span class="tag next">next flight</span>' : ''}${S.px4Mission && S.px4Mission.id === m.id ? '<span class="tag next" title="Uploaded by the console and read back the same">on PX4 ✓</span>' : ''}${m.flown && m.flown.length ? `<span class="tag flown" title="${esc(m.flown.join(', '))}">flown ${m.flown.length}×</span>` : ''}</span>
         <span class="dim small">${esc(when)}</span></div>
         <span class="dim small">${simLine(m)}${src ? ` · ${src}` : ''}</span>
         <div class="acts">
           ${next ? '' : `<button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" title="Make it the next flight's mission (shown on the map, used by the flight report)">Use next</button>`}
+          ${next && d.fc_upload ? `<button class="btn btn-sm" type="button" data-up="1" title="Through fc-command: checked, uploaded, read back (ADR 0003)">Upload to PX4 …</button>` : ''}
           <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download title="For QGroundControl">.plan</a>
           ${simulable ? `<button class="btn btn-sm" type="button" data-mis="simulate" data-id="${esc(m.id)}">Simulate</button>` : ''}
           <button class="btn btn-sm danger" type="button" data-mis="delete" data-id="${esc(m.id)}" data-name="${esc(m.name)}">Delete</button>
@@ -617,6 +618,10 @@ $('mi-sim').addEventListener('toggle', async (e) => {
       <div class="acts"><button class="btn btn-sm btn-primary" type="button" data-mis="sim" data-id="${esc(r.id)}">Use as next mission</button></div></div>`).join('')
       : '<span class="dim">No completed runs.</span>';
   } catch (err) { el.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-up]')) return;
+  openCmd('upload'); $('cmd-panel').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-mis]'); if (!b) return;
@@ -774,10 +779,10 @@ if (!CMD.client) {
   CMD.client = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
   sessionStorage.setItem('consoleClient', CMD.client);
 }
-async function ctl(path, body, method = 'POST') {
+async function ctl(path, body, method = 'POST', timeoutMs = 20000) {
   const r = await fetch(`/api/${path}`, {
     method, headers: { 'Content-Type': 'application/json', 'X-Console-Client': CMD.client },
-    body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(20000),
+    body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(timeoutMs),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || data.error || `HTTP ${r.status}`);
@@ -806,6 +811,9 @@ function renderCmd() {
 }
 async function pollCmd() {
   try { CMD.st = await ctl('command/status', null, 'GET'); } catch { CMD.st = null; }
+  const pm = CMD.st && CMD.st.px4_mission, was = S.px4Mission;
+  S.px4Mission = pm || null;
+  if ((pm && pm.digest) !== (was && was.digest)) loadMissions();
   renderCmd();
 }
 setInterval(pollCmd, 2000); pollCmd();
@@ -826,9 +834,16 @@ function showChecks(p) {
     const b = document.createElement('b'); b.textContent = c.name; li.append(b, document.createTextNode(c.text)); ul.appendChild(li);
   }
 }
-$('btn-arm').onclick = async () => {
-  const op = cmdOp();
-  $('cmd-panel').hidden = false; $('cmd-title').textContent = op === 'arm' ? 'Arm PX4' : 'Disarm PX4';
+const CMD_TITLE = { arm: 'Arm PX4', disarm: 'Disarm PX4', upload: 'Upload the next flight\u2019s mission to PX4' };
+const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload' };
+$('btn-arm').onclick = () => openCmd(cmdOp());
+async function openCmd(op) {
+  closeCmd();
+  $('cmd-panel').hidden = false; $('cmd-title').textContent = CMD_TITLE[op];
+  if (!(CMD.st && CMD.st.controller && CMD.st.controller.mine)) {
+    $('cmd-checks').textContent = ''; $('cmd-hold').disabled = true;
+    $('cmd-result').textContent = 'Take control first (top bar).'; $('cmd-result').className = 'note m0 bad'; return;
+  }
   $('cmd-result').textContent = 'Checking …'; $('cmd-result').className = 'note m0'; $('cmd-hold').disabled = true;
   try {
     const p = await ctl(`command/${op}/prepare`);
@@ -836,11 +851,13 @@ $('btn-arm').onclick = async () => {
     if (!p.ok) { $('cmd-result').textContent = 'Not possible now: fix the ✗ items and check again.'; $('cmd-result').className = 'note m0 bad'; return; }
     CMD.prep = { ...p, at: performance.now() };
     $('cmd-hold').disabled = false;
-    $('cmd-hold').textContent = `Hold ${p.hold_s} s to ${op}`;
-    $('cmd-result').textContent = `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
+    $('cmd-hold').textContent = `Hold ${p.hold_s} s to ${CMD_VERB[op]}`;
+    $('cmd-result').textContent = op === 'upload'
+      ? `Checks valid for ${p.valid_s} s. The mission replaces PX4's; it flies only when the pilot starts it.`
+      : `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
     CMD.timer = setTimeout(() => { if (CMD.prep) { $('cmd-hold').disabled = true; $('cmd-result').textContent = 'Checks expired: press the button again.'; CMD.prep = null; } }, (p.valid_s - 0.5) * 1000);
   } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }
-};
+}
 $('cmd-cancel').onclick = closeCmd;
 function holdStart(ev) {
   if (!CMD.prep || $('cmd-hold').disabled) return;
@@ -862,11 +879,12 @@ async function holdDone(p) {
   CMD.holding = false; CMD.prep = null; clearTimeout(CMD.timer);
   $('cmd-hold').disabled = true; $('cmd-result').textContent = `Sending ${p.op} … (waiting for PX4)`;
   try {
-    const r = await ctl(`command/${p.op}/send`, { token: p.token });
+    const r = await ctl(`command/${p.op}/send`, { token: p.token }, 'POST', p.op === 'upload' ? 100000 : 20000);
     $('cmd-result').textContent = r.ok ? r.text : (r.error || r.text || 'not done');
     $('cmd-result').className = `note m0 ${r.ok ? 'good' : 'bad'}`;
   } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }
-  $('cmd-hold-fill').style.width = '0'; pollCmd();
+  $('cmd-hold-fill').style.width = '0'; await pollCmd();
+  if (p.op === 'upload') loadMissions();
 }
 $('cmd-hold').addEventListener('pointerdown', holdStart);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => $('cmd-hold').addEventListener(e, holdStop));

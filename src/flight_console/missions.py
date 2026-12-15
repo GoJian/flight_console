@@ -525,8 +525,9 @@ class Missions:
         self.events.add("missions", f"imported plan: {m['name']}" + (f" (by {who})" if who else ""), "info")
         return m
 
-    def to_plan(self, mid: str) -> str:
-        """QGroundControl .plan text, as mission_simulator's toQgcPlan writes it."""
+    def items(self, mid: str) -> list[tuple]:
+        """The mission as (command, frame, [p1..p4, lat, lon, alt]): what the .plan holds and what
+        fc-command uploads (stage C2), from one place."""
         m = self.get(mid)
         wps, cruise = m["waypoints"], m.get("cruiseSpeed")
         yaw = m.get("launchHeadingDeg")
@@ -544,6 +545,17 @@ class Missions:
                           [w.get("holdTimeS", 0) or 0, w.get("acceptRadiusM", 0) or 0, 0, None,
                            w["lat"], w["lon"], w["alt"]]))
         items.append((M.MAV_CMD_NAV_RETURN_TO_LAUNCH, M.MAV_FRAME_MISSION, [0] * 7))
+        return items
+
+    def fc_items(self, mid: str) -> list[dict]:
+        """For fc-command's upload_mission."""
+        return [{"command": c, "frame": f, "params": list(p)} for c, f, p in self.items(mid)]
+
+    def to_plan(self, mid: str) -> str:
+        """QGroundControl .plan text, as mission_simulator's toQgcPlan writes it."""
+        m = self.get(mid)
+        wps, cruise = m["waypoints"], m.get("cruiseSpeed")
+        items = self.items(mid)
         out_items = []
         for i, (cmd, frame, params) in enumerate(items):
             it = {"autoContinue": True, "command": cmd, "doJumpId": i + 1, "frame": frame,

@@ -20,14 +20,23 @@ class Clock:
 class FakeFc:
     """fc-command over its socket: status, and arm/disarm results."""
 
-    def __init__(self, enabled=True, rc=True, accept=True):
+    def __init__(self, enabled=True, rc=True, accept=True, missions=True, mission_problems=()):
         self.enabled, self.rc, self.accept = enabled, rc, accept
-        self.sent = []
+        self.missions, self.mission_problems = missions, list(mission_problems)
+        self.sent, self.checked = [], []
 
     def __call__(self, path, req, timeout=10.0):
         if req["op"] == "status":
-            return {"ok": True, "enabled": self.enabled, "require_rc": True, "vehicle": {"rc_ok": self.rc}}
+            return {"ok": True, "enabled": self.enabled, "require_rc": True, "vehicle": {"rc_ok": self.rc},
+                    "missions": self.missions}
+        if req["op"] == "check_mission":
+            self.checked.append(req)
+            return {"ok": not self.mission_problems, "problems": self.mission_problems}
         self.sent.append(req)
+        if req["op"] == "upload_mission":
+            return ({"ok": True, "count": len(req["items"]), "upload": {"result": "MAV_MISSION_ACCEPTED", "seconds": 0.4},
+                     "readback": "same"} if self.accept else
+                    {"ok": False, "upload": {"result": "MAV_MISSION_ACCEPTED"}, "readback": ["item 3: param 7 is 35.0, sent 30.0"]})
         if self.accept:
             return {"ok": True, "ack": "MAV_RESULT_ACCEPTED", "after": {"armed": req["op"] == "arm"}}
         return {"ok": False, "ack": "MAV_RESULT_DENIED", "texts": ["Arming denied: high throttle"]}
@@ -52,14 +61,22 @@ def ready_vehicle(**kw):
 
 @pytest.fixture
 def cc(tmp_path):
-    def make(fc=None, vehicle=None, router=None, enabled=True):
+    def make(fc=None, vehicle=None, router=None, enabled=True, mission="default"):
         clock = Clock()
         fc = fc or FakeFc()
+        box = {"m": MISSION if mission == "default" else mission}
         c = CommandControl({"enabled": enabled, "socket": "/x"}, EventLog(tmp_path / "ev.jsonl"),
                            vehicle or ready_vehicle(), lambda: router or {"state": "running", "fresh": True},
-                           clock=clock, client=fc)
+                           clock=clock, client=fc, staged_mission=lambda: box["m"])
+        c.box = box
         return c, clock, fc
     return make
+
+
+MISSION = {"id": "m1", "name": "box", "simulated": True,
+           "items": [{"command": 22, "frame": 3, "params": [0, 0, 0, None, 29.5, -95.0, 20]},
+                     {"command": 16, "frame": 3, "params": [0, 0, 0, None, 29.501, -95.0, 20]},
+                     {"command": 20, "frame": 2, "params": [0] * 7}]}
 
 
 def arm(c, clock, client=A, who="1.2.3.4", hold=2.0):
@@ -211,3 +228,75 @@ def test_api(cfg, monkeypatch):
         assert c.post("/api/command/takeoff/prepare", headers=h).status_code == 404
         assert c.post("/api/command/arm/send", json={"token": p["token"]},
                       headers={**h, "Origin": "http://evil.example.com"}).status_code == 403
+
+
+# ---- mission upload (ADR 0003, stage C2) -------------------------------------------------------------
+def upload(c, clock, client=A, who="1.2.3.4", hold=1.0):
+    p = c.prepare("upload", client, who)
+    assert p["ok"], p
+    clock.t += hold
+    c._fc = (0.0, None)
+    return c.send("upload", p["token"], client, who)
+
+
+def test_upload_sends_the_staged_mission(cc):
+    c, clock, fc = cc()
+    c.take(A, "1.2.3.4")
+    r = upload(c, clock)
+    assert r["ok"] and "read back the same (3 items" in r["text"]
+    sent = [x for x in fc.sent if x["op"] == "upload_mission"]
+    assert len(sent) == 1 and sent[0]["items"] == MISSION["items"] and sent[0]["mission"] == {"id": "m1", "name": "box"}
+    assert c._fc == (0.0, None)                                  # status re-asked after a send
+
+
+@pytest.mark.parametrize("make_kw, name", [
+    (dict(mission=None), "Mission"),
+    (dict(fc=FakeFc(missions=False)), "fc-command"),
+    (dict(fc=FakeFc(mission_problems=["item 2: 2400 m from home (at most 1500 m)"])), "fc-command checks"),
+    (dict(vehicle=ready_vehicle(armed=True)), "Disarmed"),
+    (dict(vehicle=ready_vehicle(landed="IN_AIR")), "On the ground"),
+])
+def test_upload_blocked(cc, make_kw, name):
+    c, clock, fc = cc(**make_kw)
+    c.take(A, "1.2.3.4")
+    p = c.prepare("upload", A, "1.2.3.4")
+    assert not p["ok"] and "token" not in p
+    assert [x for x in p["checks"] if x["state"] == "fail"][0]["name"] == name
+    assert not fc.sent
+
+
+def test_upload_unsimulated_only_warns_and_problems_are_shown(cc):
+    c, clock, fc = cc(mission={**MISSION, "simulated": False})
+    c.take(A, "1.2.3.4")
+    p = c.prepare("upload", A, "1.2.3.4")
+    assert p["ok"] and {x["name"]: x["state"] for x in p["checks"]}["Simulated"] == "warn"
+    c2, _, _ = cc(fc=FakeFc(mission_problems=["a", "b", "c", "d", "e", "f"]))
+    c2.take(A, "1.2.3.4")
+    txt = {x["name"]: x["text"] for x in c2.prepare("upload", A, "1.2.3.4")["checks"]}["fc-command checks"]
+    assert txt == "a; b; c; d (+2 more)"
+
+
+def test_mission_changed_after_the_checks_refuses(cc):
+    c, clock, fc = cc()
+    c.take(A, "1.2.3.4")
+    p = c.prepare("upload", A, "1.2.3.4")
+    c.box["m"] = {**MISSION, "items": MISSION["items"][:1] + MISSION["items"][2:]}     # edited on the map
+    clock.t += 1.0
+    r = c.send("upload", p["token"], A, "1.2.3.4")
+    assert not r["ok"] and "the mission changed" in r["error"] and not fc.sent
+
+
+def test_arm_token_cannot_upload(cc):
+    c, clock, fc = cc()
+    c.take(A, "1.2.3.4")
+    p = c.prepare("arm", A, "1.2.3.4")
+    clock.t += 2.0
+    r = c.send("upload", p["token"], A, "1.2.3.4")
+    assert not r["ok"] and "another command" in r["error"] and not fc.sent
+
+
+def test_read_back_mismatch_is_shown(cc):
+    c, clock, fc = cc(fc=FakeFc(accept=False))
+    c.take(A, "1.2.3.4")
+    r = upload(c, clock)
+    assert not r["ok"] and "read back differs: item 3" in r["text"]

@@ -1,4 +1,4 @@
-"""Arm and disarm from the console (ADR 0002; workspace record 0001, stage C1).
+"""Arm and disarm (ADR 0002, stage C1) and mission upload (ADR 0003, stage C2) from the console.
 
 The console never sends MAVLink itself: it asks fc-command (fc_router repo) over a local Unix
 socket, and fc-command checks again, sends once and answers with PX4's COMMAND_ACK.
@@ -10,6 +10,8 @@ Here:
   page, its address and the state it showed; `send` needs the token after the operator held the
   button (at least `hold_s`) and within `token_s`, and repeats every check.
 - Every request and result is an event with who sent it.
+- **Upload** sends the staged mission (the next flight's); fc-command checks it again, uploads it,
+  reads it back and compares. The token is bound to the mission's id and content.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ import socket
 import threading
 import time
 
-OPS = ("arm", "disarm")
+OPS = ("arm", "disarm", "upload")
 
 
 def fc_command(path: str, req: dict, timeout: float = 10.0) -> dict:
@@ -38,12 +40,15 @@ def fc_command(path: str, req: dict, timeout: float = 10.0) -> dict:
 
 
 class CommandControl:
-    def __init__(self, cfg: dict, events, vehicle, router_status, clock=time.time, client=fc_command):
+    def __init__(self, cfg: dict, events, vehicle, router_status, clock=time.time, client=fc_command,
+                 staged_mission=lambda: None):
         self.cfg = cfg
         self.enabled = bool(cfg.get("enabled"))
         self.path = str(cfg.get("socket"))
         self.hold_s = float(cfg.get("hold_s", 2.0))
         self.disarm_hold_s = float(cfg.get("disarm_hold_s", 1.0))
+        self.upload_hold_s = float(cfg.get("upload_hold_s", 1.0))
+        self.staged_mission = staged_mission       # () -> {"id", "name", "items", "simulated"} or None
         self.token_s = float(cfg.get("token_s", 10.0))
         self.control_timeout_s = float(cfg.get("control_timeout_s", 10.0))
         self.min_battery_pct = float(cfg.get("min_battery_pct", 30))
@@ -109,7 +114,12 @@ class CommandControl:
         fc = self.fc_status()
         return {"enabled": self.enabled, "fc_command": fc is not None, "fc_enabled": bool(fc and fc.get("enabled")),
                 "controller": c and {"who": c["who"], "since": c["since"], "mine": c["client"] == client},
-                "hold_s": self.hold_s, "disarm_hold_s": self.disarm_hold_s, "last": self.last}
+                "hold_s": self.hold_s, "disarm_hold_s": self.disarm_hold_s, "upload_hold_s": self.upload_hold_s,
+                "fc_missions": bool(fc and fc.get("missions")), "px4_mission": fc and fc.get("px4_mission"),
+                "last": self.last}
+
+    def hold_for(self, op: str) -> float:
+        return {"arm": self.hold_s, "disarm": self.disarm_hold_s}.get(op, self.upload_hold_s)
 
     # -- checks ---------------------------------------------------------------------------------
     def checks(self, op: str, client: str) -> list[dict]:
@@ -130,6 +140,9 @@ class CommandControl:
             "enabled" if self.enabled else "not enabled in the console config (commands.enabled)")
         if fc is None:
             add("fc-command", "fail", "not running (the command service sends to PX4)")
+        elif op == "upload":
+            add("fc-command", "ok" if fc.get("missions") else "fail",
+                "running, mission upload enabled" if fc.get("missions") else "running, but started without --missions")
         else:
             add("fc-command", "ok" if fc.get("enabled") else "fail",
                 "running, commands enabled" if fc.get("enabled") else "running, but started without --enable")
@@ -160,16 +173,38 @@ class CommandControl:
             fix = v.get("gps_fix") or 0
             add("GPS / EKF", "ok" if fix >= 3 and v.get("ekf_ok") else "warn",
                 f"fix {fix}, {v.get('sats') or 0} satellites, EKF {'ok' if v.get('ekf_ok') else 'not ok'} (PX4 decides)")
-        else:
+        elif op == "disarm":
             add("Armed", "ok" if armed else "fail", "armed" if armed else "already disarmed")
+        else:
+            add("Disarmed", "ok" if not armed else "fail", "disarmed" if not armed else "upload only while disarmed")
+            m = self.staged_mission()
+            if not m:
+                add("Mission", "fail", "no mission for the next flight (stage one in Missions)")
+            else:
+                add("Mission", "ok", f"{m['name']} ({len(m['items'])} items)")
+                add("Simulated", "ok" if m.get("simulated") else "warn",
+                    "flown in the simulator" if m.get("simulated") else "not flown in the simulator")
+                if fc is not None:
+                    try:
+                        chk = self.client(self.path, {"op": "check_mission", "items": m["items"]}, timeout=5.0)
+                    except (OSError, ValueError) as e:
+                        chk = {"ok": False, "problems": [f"fc-command not reachable: {e}"]}
+                    probs = chk.get("problems") or []
+                    add("fc-command checks", "ok" if chk.get("ok") else "fail",
+                        "pass (items, altitude, distance from the drone, speed)" if chk.get("ok")
+                        else "; ".join(probs[:4]) + (f" (+{len(probs) - 4} more)" if len(probs) > 4 else ""))
         loss = v.get("loss_pct")
         if loss is not None:
             add("FC loss", "ok" if loss < 2 else "warn", f"{loss:.2f} %")
         return out
 
-    def _seen(self) -> dict:
+    def _seen(self, op: str = "") -> dict:
         v = self.vehicle.snapshot()
-        return {"armed": bool(v.get("armed")), "mode": v.get("mode"), "landed": v.get("landed")}
+        seen = {"armed": bool(v.get("armed")), "mode": v.get("mode"), "landed": v.get("landed")}
+        if op == "upload":
+            m = self.staged_mission()
+            seen["mission"] = m and (m["id"], json.dumps(m["items"], sort_keys=True))
+        return seen
 
     # -- the two steps --------------------------------------------------------------------------
     def prepare(self, op: str, client: str, who: str) -> dict:
@@ -179,13 +214,13 @@ class CommandControl:
         checks = self.checks(op, client)
         blocked = [c for c in checks if c["state"] == "fail"]
         res = {"ok": not blocked, "op": op, "checks": checks,
-               "hold_s": self.hold_s if op == "arm" else self.disarm_hold_s}
+               "hold_s": self.hold_for(op)}
         if not blocked:
             tok = secrets.token_urlsafe(16)
             with self.lock:
                 now = self.clock()
                 self.tokens = {k: t for k, t in self.tokens.items() if now - t["issued"] < self.token_s}
-                self.tokens[tok] = {"op": op, "client": client, "who": who, "issued": now, "seen": self._seen()}
+                self.tokens[tok] = {"op": op, "client": client, "who": who, "issued": now, "seen": self._seen(op)}
             res["token"], res["valid_s"] = tok, self.token_s
         return res
 
@@ -193,7 +228,7 @@ class CommandControl:
         with self.lock:
             t = self.tokens.pop(token, None)                    # one use, whatever happens next
         now = self.clock()
-        hold = self.hold_s if op == "arm" else self.disarm_hold_s
+        hold = self.hold_for(op)
         err = None
         if t is None:
             err = "no such token (already used, or never issued)"
@@ -203,8 +238,11 @@ class CommandControl:
             err = f"token expired ({now - t['issued']:.0f} s > {self.token_s:.0f} s): check again"
         elif now - t["issued"] < hold * 0.9:
             err = f"button not held long enough ({hold:.0f} s)"
-        elif self._seen() != t["seen"]:
-            err = f"the drone's state changed since the checks ({t['seen']} -> {self._seen()}): check again"
+        elif self._seen(op) != t["seen"]:
+            now_seen = self._seen(op)
+            what = ("the mission changed" if t["seen"].get("mission") != now_seen.get("mission")
+                    else f"the drone's state changed ({t['seen']} -> {now_seen})")
+            err = f"{what} since the checks: check again"
         if err is None:
             blocked = [c for c in self.checks(op, client) if c["state"] == "fail"]
             if blocked:
@@ -215,13 +253,27 @@ class CommandControl:
             self.last = {"op": op, "who": who, "ok": False, "error": err, "t": now}
             return res
         self.events.add("command", f"{op} requested by {who}", "warn")
+        req = {"op": op, "who": f"console {who}", "request": secrets.token_hex(6)}
+        m = None
+        if op == "upload":
+            m = self.staged_mission()
+            req.update(op="upload_mission", items=m["items"], mission={"id": m["id"], "name": m["name"]})
         try:
-            r = self.client(self.path, {"op": op, "who": f"console {who}", "request": secrets.token_hex(6)}, timeout=15.0)
+            r = self.client(self.path, req, timeout=90.0 if op == "upload" else 15.0)
         except (OSError, ValueError) as e:
             r = {"ok": False, "refused": f"fc-command not reachable: {e}"}
-        text = (f"{op} accepted by PX4 ({r.get('ack')}), armed={r.get('after', {}).get('armed')}" if r.get("ok")
-                else f"{op} not done: {r.get('refused') or r.get('ack') or 'no answer'}"
-                + (f" ({'; '.join(r['texts'])})" if r.get("texts") else ""))
+        self._fc = (0.0, None)                      # its status changed: the next status asks again
+        if op == "upload":
+            up = r.get("upload") or {}
+            text = (f"mission {m['name']} uploaded to PX4 and read back the same ({r.get('count')} items, "
+                    f"{up.get('seconds')} s)" if r.get("ok")
+                    else f"upload not done: {r.get('refused') or r.get('error') or up.get('result') or 'no answer'}"
+                    + (f"; read back differs: {'; '.join(r['readback'][:3])}" if isinstance(r.get("readback"), list) else ""))
+        else:
+            text = (f"{op} accepted by PX4 ({r.get('ack')}), armed={r.get('after', {}).get('armed')}" if r.get("ok")
+                    else f"{op} not done: {r.get('refused') or r.get('ack') or 'no answer'}")
+        if r.get("texts"):
+            text += f" ({'; '.join(r['texts'])})"
         self.events.add("command", f"{text} [{who}]", "info" if r.get("ok") else "warn")
         self.last = {"op": op, "who": who, "ok": bool(r.get("ok")), "text": text, "t": self.clock()}
         return {"ok": bool(r.get("ok")), "op": op, "result": r, "text": text}

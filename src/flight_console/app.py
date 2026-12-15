@@ -62,7 +62,20 @@ class Console:
         self.vehicle.arm_listeners += [self.recorder.on_arm, self.guard.on_arm]
         self.progress = MissionProgress()
         self._prog = (0.0, None)
-        self.commands = CommandControl(cfg["commands"], self.events, self.vehicle, router_status)
+        self.commands = CommandControl(cfg["commands"], self.events, self.vehicle, router_status,
+                                       staged_mission=self.staged_for_upload)
+
+    def staged_for_upload(self) -> dict | None:
+        """The next flight's mission in fc-command's format (stage C2), or None."""
+        m = self.missions.staged()
+        if not m:
+            return None
+        try:
+            items = self.missions.fc_items(m["id"])
+        except (OSError, ValueError, KeyError, IndexError):
+            return None
+        return {"id": m["id"], "name": m.get("name") or m["id"], "items": items,
+                "simulated": bool((m.get("summary") or {}).get("flightTimeS"))}
 
     def start(self) -> None:
         self.events.add("console", "flight console started", "info")
@@ -456,9 +469,12 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
     def missions():
         return {"missions": console.missions.list(), "staged": console.missions.staged_id,
                 "sim_key": bool(console.missions.sim.key), "sim_url": console.missions.sim.url,
-                "key_file": str(console.missions.sim.key_file), "fc_upload": False,
-                "fc_upload_note": "Upload to PX4 is not in the console (a MAVLink send needs a decision "
-                                  "record and sign-off). Download the .plan and upload it with QGroundControl.",
+                "key_file": str(console.missions.sim.key_file), "fc_upload": console.commands.enabled,
+                "fc_upload_note": ("Upload to PX4 goes through fc-command (ADR 0003): take control, then "
+                                   "\u201cUpload to PX4\u2026\u201d by the mission for the next flight."
+                                   if console.commands.enabled else
+                                   "Console commands are off on this drone. Download the .plan and upload it "
+                                   "with QGroundControl."),
                 "generator": {"params": {k: {"default": d, "min": lo, "max": hi} for k, (d, lo, hi) in GEN_PARAMS.items()},
                               "paths": list(PATHS), "homes": homes()}}
 

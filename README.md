@@ -152,5 +152,10 @@ no files to session folders.
   then a hold of 2 s (arm) or 1 s (disarm) sends it through fc_router's fc-command, which re-checks
   and sends it once; PX4's answer is shown. The console itself sends no MAVLink. It is enabled with
   fc_router's `scripts/install_service.sh --commands` at the bench test (props off, RC on), not before.
-- Not yet: login (the page trusts the LAN and Tailscale; control is per page, not per person),
-  mission upload to PX4 and guard enforcement (both need their own decision records and sign-off).
+- **Mission upload to PX4 (ADR 0003, stage C2): built, SITL tests pass, off on the vehicle.**
+  "Upload to PX4 …" by the next flight's mission: the same control, checks and hold (1 s); fc-command
+  checks the items (take-off, waypoints, speed, land/return; 2–120 m; within 1.5 km), uploads only
+  while disarmed on the ground and reads the mission back. The list then marks it "on PX4 ✓".
+  Starting the mission stays with the pilot or QGroundControl.
+- Not yet: login (the page trusts the LAN and Tailscale; control is per page, not per person) and
+  guard enforcement (its own decision record and sign-off).
