@@ -658,6 +658,8 @@ a.btn { text-decoration: none; }
 .holdbar div { height: 100%; width: 0; background: var(--red); }
 #cmd-result.good { color: var(--green); } #cmd-result.bad { color: var(--red); }
 #btn-control.mine { border-color: var(--accent); color: var(--accent); }
-.modebtns { display: inline-flex; gap: 6px; } .modebtns[hidden] { display: none; }
+.modebtns { display: inline-flex; gap: 6px; } .modebtns[hidden], .modebtns [hidden] { display: none; }
+.pilotready { display: flex; gap: 6px; align-items: center; margin: 8px 0 0; font-size: 12px; font-weight: 600; }
+.pilotready[hidden] { display: none; }
 .btn.warnbtn { border-color: var(--warn, #c90); }
 .camgrid .telem-card .val.small { white-space: normal; overflow-wrap: anywhere; }

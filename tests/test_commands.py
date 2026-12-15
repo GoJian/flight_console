@@ -21,16 +21,18 @@ class FakeFc:
     """fc-command over its socket: status, and arm/disarm results."""
 
     def __init__(self, enabled=True, rc=True, accept=True, missions=True, mission_problems=(), modes=True,
-                 px4_mode=(4, 4)):
+                 px4_mode=(4, 4), start=True, px4_mission=None):
         self.enabled, self.rc, self.accept = enabled, rc, accept
         self.missions, self.mission_problems = missions, list(mission_problems)
         self.sent, self.checked = [], []
         self.modes, self.px4_mode = modes, px4_mode
+        self.start, self.px4_mission = start, px4_mission
 
     def __call__(self, path, req, timeout=10.0):
         if req["op"] == "status":
             return {"ok": True, "enabled": self.enabled, "require_rc": True, "vehicle": {"rc_ok": self.rc},
-                    "missions": self.missions, "modes": self.modes, "px4_mode": list(self.px4_mode)}
+                    "missions": self.missions, "modes": self.modes, "px4_mode": list(self.px4_mode),
+                    "start": self.start, "px4_mission": self.px4_mission}
         if req["op"] == "check_mission":
             self.checked.append(req)
             return {"ok": not self.mission_problems, "problems": self.mission_problems}
@@ -39,6 +41,12 @@ class FakeFc:
             names = {"hold": "Hold (AUTO.LOITER)", "return": "Return (AUTO.RTL)", "land": "Land (AUTO.LAND)"}
             return ({"ok": True, "ack": "MAV_RESULT_ACCEPTED", "mode": names[req["op"]]} if self.accept else
                     {"ok": False, "ack": "MAV_RESULT_ACCEPTED", "note": "accepted, but PX4 did not report the mode within 3 s (the pilot may have switched)"})
+        if req["op"] == "start_mission":
+            return ({"ok": True, "steps": [{"step": "arm", "ack": "MAV_RESULT_ACCEPTED", "ok": True},
+                                           {"step": "mission_start", "ack": "MAV_RESULT_ACCEPTED", "ok": True}]}
+                    if self.accept else {"ok": False, "refused": "PX4's mission is not the console's (upload it again)"})
+        if req["op"] == "continue_mission":
+            return {"ok": True, "ack": "MAV_RESULT_ACCEPTED"} if self.accept else {"ok": False, "refused": "continue only from Hold"}
         if req["op"] == "upload_mission":
             return ({"ok": True, "count": len(req["items"]), "upload": {"result": "MAV_MISSION_ACCEPTED", "seconds": 0.4},
                      "readback": "same"} if self.accept else

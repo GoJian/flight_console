@@ -596,6 +596,7 @@ async function loadMissions() {
         <div class="acts">
           ${next ? '' : `<button class="btn btn-sm" type="button" data-mis="stage" data-id="${esc(m.id)}" title="Make it the next flight's mission (shown on the map, used by the flight report)">Use next</button>`}
           ${next && d.fc_upload ? `<button class="btn btn-sm" type="button" data-up="1" title="Through fc-command: checked, uploaded, read back (ADR 0003)">Upload to PX4 …</button>` : ''}
+          ${next && CMD.st && CMD.st.fc_start && S.px4Mission && S.px4Mission.id === m.id ? `<button class="btn btn-sm btn-primary" type="button" data-start="1" title="Through fc-command: arm if needed and start this mission from the ground; the pilot's switches win (ADR 0005)">Start mission …</button>` : ''}
           <a class="btn btn-sm" href="/api/missions/${encodeURIComponent(m.id)}/plan" download title="For QGroundControl">.plan</a>
           ${simulable ? `<button class="btn btn-sm" type="button" data-mis="simulate" data-id="${esc(m.id)}">Simulate</button>` : ''}
           <button class="btn btn-sm danger" type="button" data-mis="delete" data-id="${esc(m.id)}" data-name="${esc(m.name)}">Delete</button>
@@ -621,8 +622,9 @@ $('mi-sim').addEventListener('toggle', async (e) => {
   } catch (err) { el.innerHTML = `<span class="error">${esc(err.message)}</span>`; }
 });
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('[data-up]')) return;
-  openCmd('upload'); $('cmd-panel').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const up = e.target.closest('[data-up]'), go = e.target.closest('[data-start]');
+  if (!up && !go) return;
+  openCmd(up ? 'upload' : 'start'); $('cmd-panel').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-mis]'); if (!b) return;
@@ -803,6 +805,11 @@ function renderCmd() {
   const modes = avail && st.fc_modes;
   $('modebtns').hidden = !modes;
   for (const b of document.querySelectorAll('[data-mode]')) b.disabled = !modes || !mine || !(S.v && S.v.armed);
+  const inHold = !!(st && st.px4_mode && st.px4_mode[0] === 4 && st.px4_mode[1] === 3);
+  $('btn-continue').hidden = !(modes && st.fc_start && inHold && S.v && S.v.armed && S.v.landed === 'IN_AIR');
+  $('btn-continue').disabled = !mine;
+  const hadStart = CMD.hadStart; CMD.hadStart = !!(st && st.fc_start);
+  if (hadStart !== CMD.hadStart) loadMissions();          // show or hide "Start mission …"
   let note;
   if (!st) note = 'Arm with RC or QGroundControl.';
   else if (!st.enabled) note = 'Console arming is off (commands.enabled). Arm with RC or QGC.';
@@ -839,12 +846,19 @@ function showChecks(p) {
   }
 }
 const CMD_TITLE = { arm: 'Arm PX4', disarm: 'Disarm PX4', upload: 'Upload the next flight\u2019s mission to PX4',
-  hold: 'Hold: stop and hover here', return: 'Return: fly home and land', land: 'Land here' };
-const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload', hold: 'hold', return: 'return', land: 'land' };
+  hold: 'Hold: stop and hover here', return: 'Return: fly home and land', land: 'Land here',
+  start: 'Start the next flight\u2019s mission (arms if needed; the drone takes off)', continue: 'Continue the mission from Hold' };
+const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload', hold: 'hold', return: 'return', land: 'land',
+  start: 'start', continue: 'continue' };
+$('btn-continue').onclick = () => openCmd('continue');
+$('cmd-pilot').onchange = () => { if (CMD.op === 'start') openCmd('start', true); };   // the tick is part of the checks
 document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => openCmd(b.dataset.mode); });
 $('btn-arm').onclick = () => openCmd(cmdOp());
-async function openCmd(op) {
+async function openCmd(op, keepTick = false) {
   closeCmd();
+  CMD.op = op;
+  if (!keepTick) $('cmd-pilot').checked = false;
+  $('cmd-pilot-row').hidden = op !== 'start';
   $('cmd-panel').hidden = false; $('cmd-title').textContent = CMD_TITLE[op];
   if (!(CMD.st && CMD.st.controller && CMD.st.controller.mine)) {
     $('cmd-checks').textContent = ''; $('cmd-hold').disabled = true;
@@ -852,14 +866,18 @@ async function openCmd(op) {
   }
   $('cmd-result').textContent = 'Checking …'; $('cmd-result').className = 'note m0'; $('cmd-hold').disabled = true;
   try {
-    const p = await ctl(`command/${op}/prepare`);
+    const p = await ctl(`command/${op}/prepare`, { pilot_ready: op === 'start' && $('cmd-pilot').checked });
     showChecks(p);
     if (!p.ok) { $('cmd-result').textContent = 'Not possible now: fix the ✗ items and check again.'; $('cmd-result').className = 'note m0 bad'; return; }
     CMD.prep = { ...p, at: performance.now() };
     $('cmd-hold').disabled = false;
     $('cmd-hold').textContent = `Hold ${p.hold_s} s to ${CMD_VERB[op]}`;
     $('cmd-result').textContent = op === 'upload'
-      ? `Checks valid for ${p.valid_s} s. The mission replaces PX4's; it flies only when the pilot starts it.`
+      ? `Checks valid for ${p.valid_s} s. The mission replaces PX4's; it flies only when it is started.`
+      : op === 'start'
+        ? `Checks valid for ${p.valid_s} s. Area clear? The drone TAKES OFF. The pilot's switches win at any time.`
+      : op === 'continue'
+        ? `Checks valid for ${p.valid_s} s. The mission goes on from where it stopped; the pilot's switches win.`
       : ['hold', 'return', 'land'].includes(op)
         ? `Checks valid for ${p.valid_s} s. The pilot's mode switch still wins.`
         : `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
@@ -887,7 +905,8 @@ async function holdDone(p) {
   CMD.holding = false; CMD.prep = null; clearTimeout(CMD.timer);
   $('cmd-hold').disabled = true; $('cmd-result').textContent = `Sending ${p.op} … (waiting for PX4)`;
   try {
-    const r = await ctl(`command/${p.op}/send`, { token: p.token }, 'POST', p.op === 'upload' ? 100000 : 20000);
+    const r = await ctl(`command/${p.op}/send`, { token: p.token, pilot_ready: p.op === 'start' && $('cmd-pilot').checked },
+      'POST', { upload: 100000, start: 70000, continue: 50000 }[p.op] || 20000);
     $('cmd-result').textContent = r.ok ? r.text : (r.error || r.text || 'not done');
     $('cmd-result').className = `note m0 ${r.ok ? 'good' : 'bad'}`;
   } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }

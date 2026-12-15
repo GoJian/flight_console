@@ -66,12 +66,15 @@
           <button class="btn btn-sm" id="btn-hold" type="button" data-mode="hold" title="PX4 Hold (AUTO.LOITER): stop and hover here (ADR 0004)">Hold</button>
           <button class="btn btn-sm" id="btn-return" type="button" data-mode="return" title="PX4 Return (AUTO.RTL): fly home and land">Return</button>
           <button class="btn btn-sm warnbtn" id="btn-land" type="button" data-mode="land" title="PX4 Land (AUTO.LAND): land where it is">Land</button>
+          <button class="btn btn-sm" id="btn-continue" type="button" hidden title="Back to Mission mode from Hold: the mission goes on from where it stopped (ADR 0005)">Continue mission</button>
         </span>
         <span class="note m0" id="cmd-note">Arm with RC or QGroundControl.</span>
       </div>
       <div class="cmdpanel" id="cmd-panel" hidden>
         <div class="row"><strong id="cmd-title">Arm</strong><span class="spacer"></span>
           <button class="btn btn-sm" id="cmd-cancel" type="button">Cancel</button></div>
+        <label class="pilotready" id="cmd-pilot-row" hidden><input type="checkbox" id="cmd-pilot">
+          The pilot is at the RC, ready to take over (mode switch, kill switch)</label>
         <ul class="cmdchecks" id="cmd-checks"></ul>
         <button class="btn btn-block hold" id="cmd-hold" type="button" disabled>Hold to arm</button>
         <div class="holdbar" aria-hidden="true"><div id="cmd-hold-fill"></div></div>

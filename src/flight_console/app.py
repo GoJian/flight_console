@@ -77,7 +77,8 @@ class Console:
         except (OSError, ValueError, KeyError, IndexError):
             return None
         return {"id": m["id"], "name": m.get("name") or m["id"], "items": items,
-                "simulated": bool((m.get("summary") or {}).get("flightTimeS"))}
+                "simulated": bool((m.get("summary") or {}).get("flightTimeS")),
+                "energy_wh": (m.get("summary") or {}).get("energyUsedWh")}
 
     def start(self) -> None:
         self.events.add("console", "flight console started", "info")
@@ -353,9 +354,10 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         if op not in OPS:
             raise HTTPException(404)
         if step == "prepare":
-            return console.commands.prepare(op, client_id(request), who(request))
+            return console.commands.prepare(op, client_id(request), who(request), body.get("pilot_ready") is True)
         if step == "send":
-            return console.commands.send(op, str(body.get("token", "")), client_id(request), who(request))
+            return console.commands.send(op, str(body.get("token", "")), client_id(request), who(request),
+                                         body.get("pilot_ready") is True)
         raise HTTPException(404)
 
     # ---- recorder -------------------------------------------------------------------------------

@@ -10,6 +10,8 @@
   allow-list and the sending; it is off unless `commands.enabled` (set by fc_router's
   `install_service.sh --commands`, the bench gate). Mission upload (ADR 0003, C2) goes the same way:
   fc-command checks the items, uploads and reads back. Hold/Return/Land (ADR 0004, C3) likewise.
+  Start / Continue mission (ADR 0005, C4): only the mission shown "on PX4 ✓", with the operator's
+  pilot-ready tick and a 3 s hold; fc-command reads PX4's mission back and arms + starts it once.
   Never widen the console's ops beyond `OPS`.
   Guard enforcement needs a decision record, SITL tests and sign-off before any code exists.
 - Run the other components as processes through their own CLIs and venvs; do not import them.
@@ -20,6 +22,6 @@
   camera: never start the preview camera then.
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.
-- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes) runs the
+- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes, test_sitl_start) runs the
   console against the server's PX4 SITL through `fc-router sitl-stack` (starts and stops the
   shared simulator session).

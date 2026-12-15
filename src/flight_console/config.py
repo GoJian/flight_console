@@ -34,6 +34,8 @@ DEFAULTS: dict = {
         "socket": "/run/fc-command/command.sock",
         "hold_s": 2.0,              # the operator holds Arm this long
         "disarm_hold_s": 1.0, "upload_hold_s": 1.0, "mode_hold_s": 0.5,
+        "start_hold_s": 3.0, "continue_hold_s": 0.5,     # C4 (ADR 0005)
+        "start_min_battery_pct": 60,                      # shown here; fc-command enforces its own (60)
         "token_s": 10.0,            # the checked state is valid this long
         "control_timeout_s": 10.0,  # a controlling page silent this long loses control
         "min_battery_pct": 30,

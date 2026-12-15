@@ -1,10 +1,10 @@
 # 0005: Starting the mission from the console
 
-Status: **proposed**, 2026-12-15. Stage C4 of the workspace record
+Status: **implemented, SITL tests pass; not signed off**, 2026-12-15 (design approved by the owner the same day). Stage C4 of the workspace record
 `docs/decisions/0001-command-path-and-onboard-autonomy.md`. The owner decided on 2026-12-15 to move
 C4 ahead of the autonomy stages (A0, A1), so the drone can fly a mission started from the console.
 Builds on ADR 0002 (C1, arming), 0003 (C2, upload) and 0004 (C3, Hold / Return / Land): the same
-control, checks, token, hold and command service. Nothing is built yet. It is off on the vehicle
+control, checks, token, hold and command service. Built in fc_router (`--start`) and here. It is off on the vehicle
 until it passes the gates below and the owner signs off. Owner of the decision: the
 flight-operations lead.
 
@@ -107,8 +107,17 @@ it starts whatever PX4 holds, which may not be what was simulated if QGroundCont
 
 ## Sign-off
 
-- [ ] Design approved (the owner):
-- [ ] SITL tests pass:
+- [x] Design approved (the owner): 2026-12-15, including the 15 m and 60 % limits.
+- [x] SITL tests pass: 2026-12-15.
+  - Against PX4 SITL: fc_router `tests/test_sitl_start.py` and console `tests/test_sitl_start.py`. These cover a start
+    from the ground (armed, Mission, take-off, landed 0.1 m from home). They cover Hold then Continue,
+    and Continue refused outside Hold. They cover refusals with nothing sent: the mission changed,
+    no RC, the take-off point 40 m away, not uploaded, no pilot-ready tick, and the second page.
+  - Against fc_router's fake PX4 and the console's fakes only (`test_start.py`, `test_commands_start.py`):
+    - a low battery, no 3D fix, and in the air or already in Mission;
+    - a late or replayed token, and a hold that is too short;
+    - an arm PX4 denies (no MISSION_START follows), and a pilot mode switch during the start (reported, not fought).
+  - SITL has no RC receiver, so RC is not required there (as in C1–C3).
 - [ ] Bench, props off:
 - [ ] Field, first flights:
 - [ ] Approved by, date:
