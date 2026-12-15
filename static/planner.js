@@ -14,16 +14,21 @@ const Planner = (() => {
   let baseId = null;        // the saved mission the plan was loaded from
   let dirty = false;        // edited since loaded or saved
   let tileErrors = 0;
-  const MAX_MAP_ZOOM = 19, FIRST_WAYPOINT_HEIGHT = 10, LEGAL_MAX_M = 120, FOLLOW_EDGE_MARGIN = 0.25, FOLLOW_PAN_S = 0.5;
+  // Tiles stop at zoom 19 (OpenStreetMap; Esri imagery in most places). Past that Leaflet enlarges
+  // the zoom-19 tiles (blurrier), while waypoints, the drone and tracks stay sharp.
+  const TILE_ZOOM = 19, MAX_MAP_ZOOM = 22, FIRST_WAYPOINT_HEIGHT = 10, LEGAL_MAX_M = 120, FOLLOW_EDGE_MARGIN = 0.25, FOLLOW_PAN_S = 0.5;
   const R = 6371008.8;
   const FLOWN = '#fb923c', SIM = '#a78bfa';
 
   function init() {
     map = L.map('map', { maxZoom: MAX_MAP_ZOOM, keyboard: false });
+    const det = $('wp-details');                  // the waypoint list: closed unless opened last time
+    try { det.open = localStorage.getItem('wpListOpen') === '1'; } catch (e) { /* private mode */ }
+    det.addEventListener('toggle', () => { try { localStorage.setItem('wpListOpen', det.open ? '1' : '0'); } catch (e) { /* ignore */ } });
     const streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      { maxZoom: MAX_MAP_ZOOM, attribution: '&copy; OpenStreetMap contributors' });
+      { maxZoom: MAX_MAP_ZOOM, maxNativeZoom: TILE_ZOOM, attribution: '&copy; OpenStreetMap contributors' });
     const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: MAX_MAP_ZOOM, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics, GIS User Community' }).addTo(map);
+      { maxZoom: MAX_MAP_ZOOM, maxNativeZoom: TILE_ZOOM, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics, GIS User Community' }).addTo(map);
     for (const layer of [streets, satellite]) {
       layer.on('tileerror', () => { if (++tileErrors === 4) note('No map tiles: this device has no internet. Waypoints and tracks still show.'); });
       layer.on('tileload', () => { if (tileErrors) { tileErrors = 0; note(''); } });
@@ -161,6 +166,7 @@ const Planner = (() => {
       } else polyline.setLatLngs(coords);
     } else if (polyline) { map.removeLayer(polyline); polyline = null; }
     $('wp-count').textContent = `${waypoints.length} waypoint${waypoints.length === 1 ? '' : 's'}`;
+    $('wp-summary').textContent = `Waypoints (${waypoints.length})`;
     updateHomeMarker();
   }
   function nearestSegment(latlng) {
@@ -213,14 +219,14 @@ const Planner = (() => {
     baseId = m.id; source = null; dirty = false;
     setWaypoints(m.waypoints || []);
     if (m.cruiseSpeed) $('plan-speed').value = m.cruiseSpeed;
-    if (waypoints.length) map.fitBounds(L.latLngBounds(waypoints.map((w) => [w.lat, w.lon])).pad(0.25), { maxZoom: 19 });
+    if (waypoints.length) map.fitBounds(L.latLngBounds(waypoints.map((w) => [w.lat, w.lon])).pad(0.25), { maxZoom: TILE_ZOOM + 1 });
     status(); drawOverlays();
   }
   function loadGenerated(g) {                         // from the generator: onto the map, to edit
     baseId = null; source = { ...g.source, edited: false };
     setWaypoints(g.waypoints);
     $('plan-speed').value = g.cruiseSpeed;
-    map.fitBounds(L.latLngBounds(waypoints.map((w) => [w.lat, w.lon])).pad(0.25), { maxZoom: 19 });
+    map.fitBounds(L.latLngBounds(waypoints.map((w) => [w.lat, w.lon])).pad(0.25), { maxZoom: TILE_ZOOM + 1 });
     dirty = true; edited(); source.edited = false;
     localStorage.setItem('plan', JSON.stringify({ waypoints, source, baseId, speed: $('plan-speed').value }));
   }

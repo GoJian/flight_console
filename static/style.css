@@ -406,6 +406,10 @@ table.cmp th:first-child, table.cmp td:first-child { text-align: left; }
 }
 .follow-control a.following { color: #1e88e5; font-weight: bold; }
 
+.wp-details { margin-top: 6px; }
+.wp-details > summary { font-size: 13px; padding: 4px 0; color: var(--text); }
+.wp-details > summary .dim { color: var(--text-dim); font-size: 12px; }
+
 #waypoint-list {
   max-height: 250px;
   overflow-y: auto;
