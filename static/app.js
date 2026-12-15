@@ -482,8 +482,7 @@ async function loadSessions() {
         : s.other ? 'older recording format (not read here)' : 'empty folder'}</span>
       ${sesJobs(s.name) ? `<div class="sesjobs">${sesJobs(s.name)}</div>` : ''}
       <div class="acts">
-        <button class="btn btn-sm" type="button" data-ses="compare" data-name="${esc(s.name)}" ${s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Flight report</button>
-        ${s.report ? `<button class="btn btn-sm linkish" type="button" data-ses="report" data-name="${esc(s.name)}">open report</button>` : ''}
+        <button class="btn btn-sm" type="button" data-ses="${s.report ? 'report' : 'compare'}" data-name="${esc(s.name)}" ${s.report || (s.mavlink.length && !s.recording.length) ? '' : 'disabled'} title="${s.report ? 'Open the saved flight report' : 'Compare this flight with its mission and the simulator; saved on the drone'}">Flight report</button>
         <button class="btn btn-sm" type="button" data-ses="local" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="3D map with AeroSLAM here in the field: on the drone or the workstation (setting above)">Local</button>
         <button class="btn btn-sm" type="button" data-ses="remote" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="Upload to slam.aeromosaix.cloud (public 3D map hosting) and process there">Remote</button>
         <button class="btn btn-sm danger" type="button" data-ses="delete" data-name="${esc(s.name)}" data-bytes="${esc(s.bytes)}" ${s.recording.length ? 'disabled title="being recorded"' : 'title="Delete this session from the drone"'}>Delete</button>
@@ -512,6 +511,7 @@ document.addEventListener('click', async (e) => {
     await cmd(`slam/${act}`, { session: name, force });
   } else if (act === 'compare') {
     showReport(await cmd(`sessions/${encodeURIComponent(name)}/compare`, {}));
+    loadSessions();                                   // its button now opens the saved report
   } else if (act === 'report') {
     showReport(await get(`reports/${encodeURIComponent(name)}`));
   } else if (act === 'refly') {
@@ -538,7 +538,8 @@ function showReport(rep) {
     ${te && te.points ? `<span class="small">track vs simulation: median ${esc(te.median_m)} m, 95% ${esc(te.p95_m)} m, max ${esc(te.max_m)} m</span>` : ''}
     ${rep.refly ? `<span class="small">re-fly in simulator: run ${esc(rep.refly.run_id)} · ${esc(rep.refly.status)}</span>` : ''}
     ${rep.refly_vs_real ? cmpTable(rep.refly_vs_real, 're-fly', 'real') : ''}
-    <div class="acts">${rep.mission ? `<button class="btn btn-sm" type="button" data-ses="refly" data-name="${esc(rep.session)}">Re-fly in simulator</button>` : ''}
+    <div class="acts"><button class="btn btn-sm" type="button" data-ses="compare" data-name="${esc(rep.session)}" title="Build the report again from the session's MAVLink log">Rebuild</button>
+    ${rep.mission ? `<button class="btn btn-sm" type="button" data-ses="refly" data-name="${esc(rep.session)}">Re-fly in simulator</button>` : ''}
     ${rep.refly ? `<button class="btn btn-sm" type="button" data-ses="refresh" data-name="${esc(rep.session)}">Refresh re-fly</button>` : ''}</div>
     <span class="dim small">Saved on the drone in ~/Flight_Data/console/reports/${esc(rep.session)}.json: the sim-vs-real record for tuning the simulator.</span></div>`;
 }
