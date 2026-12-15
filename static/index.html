@@ -253,15 +253,16 @@
       <details class="mt"><summary>MAVLink rates</summary><p class="small dim mt" id="s-rates"></p></details>
     </section>
 
-    <section class="panel" aria-labelledby="h-slam">
-      <div class="panel-header-row"><h2 id="h-slam">AeroSLAM</h2><span class="badge" id="sl-meta"></span></div>
-      <div id="sl-current"></div>
-      <div class="list" id="sl-jobs"></div>
-      <p class="note">Runs on the drone after a session ends (not real-time on the Orin yet), at low priority and never while recording or armed unless forced.</p>
-    </section>
-
     <section class="panel" aria-labelledby="h-ses">
-      <div class="panel-header-row"><h2 id="h-ses">Sessions</h2><button class="btn btn-sm" id="ses-refresh" type="button">Refresh</button></div>
+      <div class="panel-header-row"><h2 id="h-ses">Sessions</h2><span class="badge" id="sl-meta"></span>
+        <button class="btn btn-sm" id="ses-refresh" type="button">Refresh</button></div>
+      <div class="row slamset small" title="Where Local runs AeroSLAM (3D map): on the drone, or on a laptop in the field on the local network running the same AeroSLAM service as the server">
+        <label for="sl-local" class="dim">Local on</label>
+        <select id="sl-local"><option value="drone">the drone</option><option value="workstation">a workstation</option></select>
+        <input id="sl-ws" type="text" placeholder="http://192.168.8.20:3001" spellcheck="false" autocomplete="off" hidden>
+        <span class="dim" id="sl-why"></span>
+      </div>
+      <div id="sl-current"></div>
       <div class="list seslist" id="ses-list"><span class="dim">Loading …</span></div>
       <div class="row mt"><button class="btn btn-sm linkish" id="ses-more" type="button" hidden>Show more</button></div>
       <div id="report" class="mt"></div>

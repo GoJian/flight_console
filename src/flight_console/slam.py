@@ -1,13 +1,19 @@
-"""AeroSLAM on the drone: process finished sessions (aeroslam/scripts/process_session.sh) and
-upload them to the map service (aeroslam/webapp/upload_client.py). One job at a time, at low
-CPU priority, and not while recording or armed unless forced: the recorder comes first.
+"""AeroSLAM for finished sessions, in three places (the Sessions panel's Local and Remote):
+- **drone**: aeroslam/scripts/process_session.sh here, results in aeroslam/outputs/;
+- **workstation**: a laptop in the field on the local network running the same AeroSLAM web service
+  as the server; the session is uploaded to it (aeroslam/webapp/upload_client.py) and processed there;
+- **remote**: uploaded to slam.aeromosaix.cloud (public 3D map hosting).
+"Local" is the drone or the workstation (a setting kept in the console's state). One job at a time,
+at low CPU priority, and not while recording or armed unless forced: the recorder comes first.
 
 AeroSLAM is not real-time on the Orin (aeroslam README "Status and limits"); a live mode needs a
 ROS 2 node and its own decision (ADR 0001 §6)."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
+from urllib.parse import urlsplit
 import threading
 import time
 from collections import deque
@@ -17,12 +23,52 @@ from .proc import Child, clean_env
 from .sessions import session_path
 
 
+TARGETS = ("drone", "workstation", "remote")
+ALIASES = {"process": "drone", "upload": "remote"}          # the old job kinds
+TS_NET = ipaddress.ip_network("100.64.0.0/10")             # Tailscale addresses
+
+
+def local_url(url: str) -> str:
+    """The workstation's URL, checked: http(s), on the local network (private or Tailscale address,
+    a .local name, or a bare host name). Raises ValueError otherwise; '' clears it."""
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "http://" + url
+    u = urlsplit(url)
+    host = u.hostname or ""
+    if u.scheme not in ("http", "https") or not host or u.username or u.query or u.fragment:
+        raise ValueError("the workstation address must look like http://192.168.8.20:3001")
+    try:
+        ip = ipaddress.ip_address(host)
+        ok = (ip.is_private and not ip.is_loopback) or ip in TS_NET
+    except ValueError:
+        ok = host.endswith(".local") or "." not in host
+    if not ok:
+        raise ValueError(f"{host} is not on the local network: the workstation must be a local address "
+                         "(Remote is slam.aeromosaix.cloud)")
+    return f"{u.scheme}://{u.netloc}{u.path}"
+
+
 class Slam:
     def __init__(self, cfg, events, busy=lambda: False):
         self.cfg, self.events, self.busy = cfg, events, busy
         self.root = cfg.workspace / "aeroslam"
         self.python = Path(str(cfg["aeroslam"]["python"])).expanduser()
         self.upload_url = cfg["aeroslam"]["upload_url"]
+        self._settings_file = cfg.state_dir / "slam_settings.json"
+        self.local, self.workstation_url = "drone", ""
+        try:
+            self.workstation_url = local_url(str(cfg["aeroslam"].get("workstation_url") or ""))
+        except ValueError:
+            pass
+        try:
+            st = json.loads(self._settings_file.read_text())
+            self.local = st["local"] if st.get("local") in ("drone", "workstation") else "drone"
+            self.workstation_url = local_url(st.get("workstation_url", ""))
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
         self.jobs: deque = deque(maxlen=50)
         self.child: Child | None = None
         self.current: dict | None = None
@@ -48,13 +94,32 @@ class Slam:
             return f"AeroSLAM environment missing ({self.python}); see flight_console README"
         return None
 
+    def settings(self, local: str | None = None, workstation_url: str | None = None, who: str = "") -> dict:
+        """Where Local runs: the drone or the workstation (and its address)."""
+        if local is not None:
+            if local not in ("drone", "workstation"):
+                raise ValueError("local is 'drone' or 'workstation'")
+            self.local = local
+        if workstation_url is not None:
+            self.workstation_url = local_url(workstation_url)
+        self._settings_file.write_text(json.dumps({"local": self.local, "workstation_url": self.workstation_url}))
+        self.events.add("aeroslam", f"Local processing: {self.local}"
+                        + (f" ({self.workstation_url})" if self.local == "workstation" else "")
+                        + (f" (by {who})" if who else ""), "info")
+        return self.status()
+
     def submit(self, kind: str, session: str, force: bool = False, who: str = "") -> dict:
         path = session_path(self.cfg, session)
+        kind = ALIASES.get(kind, kind)
+        if kind == "local":
+            kind = self.local
+        if kind not in TARGETS:
+            raise ValueError(f"unknown target {kind}")
         why = self.ready()
         if why:
             raise RuntimeError(why)
-        if kind not in ("process", "upload"):
-            raise ValueError(kind)
+        if kind == "workstation" and not self.workstation_url:
+            raise RuntimeError("no workstation address set (Sessions panel, Local)")
         with self._lock:
             if self.child and self.child.running:
                 raise RuntimeError("an AeroSLAM job is running; wait for it to finish")
@@ -62,17 +127,18 @@ class Slam:
                 raise RuntimeError("recording or armed: AeroSLAM waits so the recorder keeps the CPU "
                                    "(use force to run anyway)")
             name = self.out_name(session)
-            job = {"id": f"{int(time.time())}-{kind}", "kind": kind, "session": session, "name": name,
+            url = {"workstation": self.workstation_url, "remote": self.upload_url}.get(kind)
+            job = {"id": f"{int(time.time())}-{kind}", "kind": kind, "session": session, "name": name, "url": url,
                    "state": "running", "step": None, "progress": None, "message": None,
                    "started": time.time(), "ended": None, "by": who}
             env = clean_env()
-            if kind == "process":
+            if kind == "drone":
                 env["PYTHON"] = str(self.python)
                 argv = ["nice", "-n", "10", "bash", str(self.root / "scripts" / "process_session.sh"),
                         str(path), name]
             else:
                 argv = ["nice", "-n", "5", str(self.python), str(self.root / "webapp" / "upload_client.py"),
-                        self.upload_url, str(path), "--name", session, "--wait"]
+                        url, str(path), "--name", session, "--wait"]
             self.current = job
             self.jobs.appendleft(job)
             self.child = Child(f"aeroslam-{kind}", argv, env=env, cwd=str(self.root),
@@ -110,7 +176,7 @@ class Slam:
         if rc == 0:
             job["state"], job["progress"] = "done", 100
             out = self.root / "outputs" / job["name"]
-            if job["kind"] == "process":
+            if job["kind"] in ("drone", "process"):
                 try:
                     job["stats"] = json.loads((out / "stats.json").read_text())
                 except (OSError, ValueError):
@@ -132,4 +198,5 @@ class Slam:
 
     def status(self) -> dict:
         return {"ready": self.ready() is None, "why": self.ready(), "running": bool(self.child and self.child.running),
-                "current": self.current, "jobs": list(self.jobs)[:15], "upload_url": self.upload_url}
+                "current": self.current, "jobs": list(self.jobs)[:30], "upload_url": self.upload_url,
+                "local": self.local, "workstation_url": self.workstation_url}

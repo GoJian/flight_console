@@ -425,23 +425,47 @@ function drawSpark() {
   g.fillStyle = css('--text-dim'); g.fillText(`last ${Math.round((t1 - t0) / 60)} min`, W - 44, 10);
 }
 
-// ------------------------------------------------------------------ AeroSLAM
+// ------------------------------------------------------------------ AeroSLAM (in the Sessions panel)
+// Local = on the drone or on a field workstation (same AeroSLAM service as the server, on the local
+// network); Remote = slam.aeromosaix.cloud. Each session shows its latest result per place.
+const SLAM_NAME = { drone: 'Local (drone)', workstation: 'Local (workstation)', remote: 'Remote', process: 'Local (drone)', upload: 'Remote' };
 function renderSlam(sl) {
   if (!sl) return;
-  $('sl-meta').textContent = sl.ready ? (sl.running ? 'running' : 'ready') : 'not set up';
+  const prev = S.slam; S.slam = sl;
   const cur = sl.current;
-  $('sl-current').innerHTML = !sl.ready ? `<p class="warn-text small">${esc(sl.why)}</p>` : cur ? `
-    <div class="job ${cur.kind === 'upload' ? 'uploading' : ''}"><div class="job-head"><div class="job-title"><b>${esc(cur.kind)}</b><span class="dim">${esc(cur.session)}</span></div>
+  $('sl-meta').textContent = !sl.ready ? 'AeroSLAM not set up' : cur ? `${SLAM_NAME[cur.kind] || cur.kind}: working` : '';
+  $('sl-meta').hidden = !$('sl-meta').textContent;
+  if (document.activeElement !== $('sl-local')) $('sl-local').value = sl.local || 'drone';
+  if (document.activeElement !== $('sl-ws')) $('sl-ws').value = sl.workstation_url || '';
+  $('sl-ws').hidden = $('sl-local').value !== 'workstation';
+  $('sl-why').textContent = !sl.ready ? sl.why : '';
+  $('sl-current').innerHTML = cur ? `
+    <div class="job ${cur.kind !== 'drone' && cur.kind !== 'process' ? 'uploading' : ''}"><div class="job-head"><div class="job-title"><b>${esc(SLAM_NAME[cur.kind] || cur.kind)}</b><span class="dim">${esc(cur.session)}</span></div>
     <button class="btn btn-sm" data-cmd="slam/cancel" type="button">Cancel</button></div>
     <div class="bar"><i></i></div><span class="small dim">${esc(cur.step || '')} ${esc(cur.message || '')}</span></div>` : '';
   const bar = $('sl-current').querySelector('.bar i');   // set through the DOM: CSP forbids style attributes
   if (bar && cur) bar.style.width = `${Math.max(2, Math.min(100, Number(cur.progress) || 0))}%`;
-  $('sl-jobs').innerHTML = (sl.jobs || []).filter((j) => j !== cur && j.state !== 'running').slice(0, 6).map((j) => `
-    <div class="item"><div class="row spread"><span class="t">${esc(j.kind)} · ${esc(j.session)}</span><span class="${j.state === 'done' ? '' : 'error'}">${esc(j.state)}</span></div>
-    <div class="acts">${j.viewer ? `<a class="btn btn-sm btn-primary" href="${esc(safeUrl(j.viewer))}" target="_blank" rel="noopener">3D viewer</a>` : ''}
-    ${j.result_url ? `<a class="btn btn-sm btn-primary" href="${esc(safeUrl(j.result_url))}" target="_blank" rel="noopener">map online</a>` : ''}
-    ${j.stats && j.stats.tracking ? `<span class="dim">tracking ${esc(JSON.stringify(j.stats.tracking)).slice(0, 60)}</span>` : ''}</div></div>`).join('');
+  const ended = (x) => (x && x.jobs || []).filter((j) => j.state !== 'running').map((j) => j.id).join();
+  if (!prev || ended(prev) !== ended(sl)) loadSessions();     // a job ended: show its result on the session
 }
+function sesJobs(name) {
+  const latest = {};
+  for (const j of (S.slam && S.slam.jobs) || []) {
+    const k = { process: 'drone', upload: 'remote' }[j.kind] || j.kind;
+    if (j.session === name && j.state !== 'running' && !latest[k]) latest[k] = j;
+  }
+  return Object.entries(latest).map(([k, j]) => {
+    const link = j.viewer ? `<a href="${esc(safeUrl(j.viewer))}" target="_blank" rel="noopener">3D map</a>`
+      : j.result_url ? `<a href="${esc(safeUrl(j.result_url))}" target="_blank" rel="noopener">3D map</a>` : '';
+    return `<span><span class="dim">${esc(SLAM_NAME[k] || k)}:</span> ${j.state === 'done' ? (link || 'done') : `<span class="error" title="${esc(j.message || '')}">${esc(j.state)}</span>`}</span>`;
+  }).join('');
+}
+async function saveSlamSettings() {
+  try { renderSlam(await cmd('slam/settings', { local: $('sl-local').value, workstation_url: $('sl-ws').value })); }
+  catch (e) { /* shown as an event */ }
+}
+$('sl-local').onchange = () => { $('sl-ws').hidden = $('sl-local').value !== 'workstation'; if ($('sl-local').value === 'workstation' && !$('sl-ws').value) { $('sl-ws').focus(); return; } saveSlamSettings(); };
+$('sl-ws').onchange = saveSlamSettings;
 
 // ------------------------------------------------------------------ sessions and flight reports
 let sesTimer = null;
@@ -456,11 +480,12 @@ async function loadSessions() {
       <div class="item"><div class="row spread"><span class="t">${esc(s.name)}</span><span class="dim">${bytes(s.bytes)}${s.recording.length ? ' · <b class="error">recording</b>' : ''}</span></div>
       <span class="dim">${s.camera.length || s.mavlink.length ? `${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}`
         : s.other ? 'older recording format (not read here)' : 'empty folder'}</span>
+      ${sesJobs(s.name) ? `<div class="sesjobs">${sesJobs(s.name)}</div>` : ''}
       <div class="acts">
-        <button class="btn btn-sm" type="button" data-ses="process" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>AeroSLAM</button>
-        <button class="btn btn-sm" type="button" data-ses="upload" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Upload map</button>
         <button class="btn btn-sm" type="button" data-ses="compare" data-name="${esc(s.name)}" ${s.mavlink.length && !s.recording.length ? '' : 'disabled'}>Flight report</button>
         ${s.report ? `<button class="btn btn-sm linkish" type="button" data-ses="report" data-name="${esc(s.name)}">open report</button>` : ''}
+        <button class="btn btn-sm" type="button" data-ses="local" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="3D map with AeroSLAM here in the field: on the drone or the workstation (setting above)">Local</button>
+        <button class="btn btn-sm" type="button" data-ses="remote" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="Upload to slam.aeromosaix.cloud (public 3D map hosting) and process there">Remote</button>
         <button class="btn btn-sm danger" type="button" data-ses="delete" data-name="${esc(s.name)}" data-bytes="${esc(s.bytes)}" ${s.recording.length ? 'disabled title="being recorded"' : 'title="Delete this session from the drone"'}>Delete</button>
       </div></div>`).join('') : '<span class="dim">No sessions yet.</span>';
   } catch (e) { /* shown as an event */ }
@@ -480,7 +505,7 @@ document.addEventListener('click', async (e) => {
     catch (err) { b.disabled = false; } finally { loadSessions(); }
     return;
   }
-  if (act === 'process' || act === 'upload') {
+  if (act === 'local' || act === 'remote') {
     const force = S.status.recorder && S.status.recorder.recording
       ? confirm('A recording is running. Run AeroSLAM anyway? It will compete with the recorder for CPU.') : false;
     if (S.status.recorder && S.status.recorder.recording && !force) return;

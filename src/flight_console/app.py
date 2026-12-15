@@ -476,6 +476,11 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         if kind == "cancel":
             console.slam.cancel(who(request))
             return console.slam.status()
+        if kind == "settings":
+            try:
+                return console.slam.settings(body.get("local"), body.get("workstation_url"), who(request))
+            except (ValueError, OSError) as e:
+                fail(e, 400)
         try:
             return console.slam.submit(kind, body["session"], bool(body.get("force")), who(request))
         except FileNotFoundError as e:

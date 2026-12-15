@@ -172,6 +172,11 @@ pre.well {
 
 /* ------------------------------------------------------------------ processing jobs */
 .jobs { display: grid; gap: 10px; }
+.slamset { gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+.slamset select, .slamset input { font: inherit; padding: 2px 6px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
+.slamset input { width: 15em; } .slamset input[hidden] { display: none; }
+.sesjobs { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.sesjobs a { color: var(--accent); }
 .job {
   background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 12px 14px; display: grid; gap: 10px;

@@ -64,7 +64,8 @@ DEFAULTS: dict = {
     },
     "aeroslam": {
         "python": "~/Flight_Autonomy/aeroslam/.venv/bin/python",
-        "upload_url": "https://slam.aeromosaix.cloud",
+        "upload_url": "https://slam.aeromosaix.cloud",   # Remote: public 3D map hosting
+        "workstation_url": "",          # Local on a field laptop running the same AeroSLAM service
     },
     "missions": {
         "sim_url": "https://sim.aeromosaix.cloud",
