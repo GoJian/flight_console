@@ -10,7 +10,7 @@
   if (!canvas) return;
   const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
   const V = { meta: null, n: 0, etag: null, status: null, visible: true, busy: false, mode: '3d',
-              yaw: -Math.PI / 2 - 0.6, pitch: 0.75, dist: 28, userTurned: false };
+              yaw: -Math.PI / 2 - 0.6, pitch: 0.75, dist: 28, userTurned: false, userZoomed: false, fit: 28 };
 
   // ---- shaders ------------------------------------------------------------------------------------
   const PTS_VS = `attribute vec3 q; uniform mat4 mvp; uniform vec2 zr; uniform float px; varying float h;
@@ -68,12 +68,23 @@
     return { meta, q };
   }
 
+  // camera distance that shows the map around the drone: 90 % of the points within view
+  function fitDistance(q, meta) {
+    if (!q.length || !meta.pose) return 28;
+    const o = meta.origin, dx = meta.pose.x - o[0], dy = meta.pose.y - o[1], ds = [];
+    const step = Math.max(1, Math.floor(q.length / 3 / 4000));
+    for (let i = 0; i < q.length; i += 3 * step) ds.push(Math.hypot(q[i] * 0.01 - dx, q[i + 1] * 0.01 - dy));
+    ds.sort((a, b) => a - b);
+    return Math.max(6, Math.min(80, ds[Math.floor(ds.length * 0.9)] * 1.8));
+  }
+
   function heightRange(q) {
     if (!q.length) return [0, 1];
     const zs = []; const step = Math.max(1, Math.floor(q.length / 3 / 4000));
     for (let i = 2; i < q.length; i += 3 * step) zs.push(q[i] * 0.01);
     zs.sort((a, b) => a - b);
-    return [zs[Math.floor(zs.length * 0.03)], zs[Math.floor(zs.length * 0.97)] + 0.01];
+    const lo = zs[Math.floor(zs.length * 0.03)];
+    return [lo, Math.max(zs[Math.floor(zs.length * 0.97)], lo + 4)];   // at least 4 m: flat ground stays one colour
   }
 
   async function fetchView() {
@@ -84,7 +95,8 @@
       if (r.status === 200) {
         V.etag = r.headers.get('ETag');
         const { meta, q } = parse(await r.arrayBuffer());
-        V.meta = meta; V.n = meta.n; V.zr = heightRange(q);
+        V.meta = meta; V.n = meta.n; V.zr = heightRange(q); V.fit = fitDistance(q, meta);
+        if (!V.userZoomed) V.dist = V.fit;
         if (gl) { gl.bindBuffer(gl.ARRAY_BUFFER, ptsBuf); gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW); }
         draw();
       } else if (r.status === 204) { V.meta = null; V.n = 0; draw(); }
@@ -177,9 +189,9 @@
     drag = { x: e.clientX, y: e.clientY }; draw();
   });
   canvas.addEventListener('pointerup', () => { drag = null; });
-  canvas.addEventListener('wheel', (e) => { e.preventDefault(); V.dist = Math.max(3, Math.min(120, V.dist * Math.exp(e.deltaY * 0.001))); draw(); },
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); V.userZoomed = true; V.dist = Math.max(3, Math.min(120, V.dist * Math.exp(e.deltaY * 0.001))); draw(); },
                           { passive: false });
-  canvas.addEventListener('dblclick', () => { V.userTurned = false; V.pitch = 0.75; V.dist = 28; draw(); });
+  canvas.addEventListener('dblclick', () => { V.userTurned = false; V.userZoomed = false; V.pitch = 0.75; V.dist = V.fit; draw(); });
   document.querySelectorAll('[data-lmview]').forEach((b) => b.addEventListener('click', () => {
     V.mode = b.dataset.lmview;
     document.querySelectorAll('[data-lmview]').forEach((x) => x.classList.toggle('on', x === b));
