@@ -310,8 +310,9 @@ function renderSensors() {
   if (!cam) setVal('x-cam', 'not used (--no-camera)');
   else setVal('x-cam', cam.live ? `${cam.source === 'preview' ? 'preview' : cam.source === 'live map' ? 'live map' : 'recording'}${cam.res && cam.res.depth ? ` · ${cam.res.depth}` : ''}`
     : cam.bridge ? 'idle' : 'bridge down', cam.live ? 'good' : '');
-  setVal('x-camhz', cam && cam.live ? ['color', 'depth', 'infra1'].map((k) => `${Math.round((cam.hz || {})[k] || 0)}`).join(' / ') + ' Hz' : '--');
-  $('x-camhz').title = 'colour / depth / infrared frames per second';
+  const hzs = ['color', 'depth', 'infra1'].filter((k) => (cam && cam.hz || {})[k] !== undefined);
+  setVal('x-camhz', cam && cam.live ? hzs.map((k) => `${{ color: 'colour', depth: 'depth', infra1: 'IR' }[k]} ${Math.round(cam.hz[k] || 0)}`).join(' · ') + ' Hz' : '--');
+  $('x-camhz').title = 'Frames per second. While nobody watches the camera only depth is counted (it costs CPU); the streams being watched are counted too.';
   setVal('x-imu', hz('HIGHRES_IMU') || hz('SCALED_IMU') || (Object.keys(r).length ? 'no IMU messages' : '--'), r.HIGHRES_IMU >= 40 ? 'good' : '');
   setVal('x-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats${v.eph ? ` · ${fmt(v.eph, 1)} m` : ''}`, v.gps_fix >= 3 ? 'good' : '');
   setVal('x-range', v.range !== undefined && v.range !== null ? fmt(v.range, 2, ' m') : (r.DISTANCE_SENSOR ? 'no downward sensor' : 'none reporting'));
@@ -350,12 +351,13 @@ function renderStatus() {
     const hits = (g.active || []).length;
     badge('b-guard', !g.running ? 'GUARD OFF' : hits ? `GUARD ${hits} VIOLATION${hits > 1 ? 'S' : ''}` : 'GUARD OK',
       !g.running ? 'offline' : hits ? 'armed' : 'running');
-    $('g-meta').textContent = g.running ? `${g.samples} samples · ${fmt(g.eval_ms, 0)} ms/eval${g.age !== null ? ` · ${fmt(g.age, 0)} s ago` : ''}` : (g.error || 'stopped');
+    const win = g.window_s ? ` in the last ${g.window_s >= 120 ? `${Math.round(g.window_s / 60)} min` : `${Math.round(g.window_s)} s`}` : '';
+    $('g-meta').textContent = g.running ? `${g.samples} samples${win} · ${fmt(g.eval_ms, 0)} ms/eval${g.age !== null ? ` · ${fmt(g.age, 0)} s ago` : ''}` : (g.error || 'stopped');
     if (g.rules && g.rules.length) {
       $('g-rules').innerHTML = g.rules.map((r) => {
         const cls = r.evaluated === false ? 'na' : r.violated_now ? 'hit' : '';
         const why = r.evaluated === false ? 'no data' : `${r.violation_count || 0}`;
-        return `<li class="${cls}" title="${esc(r.tag || 'not evaluated: no telemetry for it')}"><i></i><b>${esc(r.text)}${r.checks ? `<span class="chk">${esc(r.checks)}${r.tier === 'additional' ? ' · additional' : ''}</span>` : ''}</b><span class="cnt">${why}</span></li>`;
+        return `<li class="${cls}" title="${esc(r.tag ? `${r.tag}: samples in violation${win}` : 'not evaluated: no telemetry for it')}"><i></i><b>${esc(r.text)}${r.checks ? `<span class="chk">${esc(r.checks)}${r.tier === 'additional' ? ' · additional' : ''}</span>` : ''}</b><span class="cnt">${why}</span></li>`;
       }).join('');
     }
     $('g-enforce').textContent = g.enforcement === 'advisory'
@@ -461,7 +463,7 @@ function renderEvents() {
   let html = '';
   if (EV.tab === 'guard' && !EV.all) {
     html = rules.sort((a, b) => (b.on - a.on) || (b.last - a.last)).map((r) =>
-      `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation, as in the Guard panel">`
+      `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation in the guard's window (last 2 min), as in the Guard panel">`
       + `<span>${r.last ? hhmmss(r.last) : ''}</span><span>${r.on ? '● ' : ''}${esc(r.text)}</span>`
       + `<span class="num">${r.n}${r.on ? ' · now' : ''}</span></li>`).join('');
     const other = S.guardEvents.filter((e) => !e.tag && evNotable(e)).concat(S.events.filter(serious)).filter(evKept);

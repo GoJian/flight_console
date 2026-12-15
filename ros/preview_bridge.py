@@ -7,7 +7,9 @@ the console's preview camera publish, and sends small JPEGs to the console over 
   b"S" + JSON {"hz": {...}, "res": {...}}                                       once a second
 The console says what it wants on stdin, one JSON object per line:
   {"streams": ["color", "depth"], "fps": 5, "width": 640, "quality": 60}
-Nothing is encoded while nobody wants frames; the subscriptions stay (they only count frames).
+Rates and sizes come from the small camera_info topics, always subscribed. The images themselves
+are subscribed only while the console wants frames of that stream: three raw 1280x720 streams at
+30 Hz cost about a quarter of a core in Python just to receive.
 
     python3 ros/preview_bridge.py --port 14590
 """
@@ -24,11 +26,14 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-from sensor_msgs.msg import Image
+from rclpy.serialization import deserialize_message
+from sensor_msgs.msg import CameraInfo, Image
 
 NS = "/camera/camera"
 TOPICS = {"color": f"{NS}/color/image_raw", "depth": f"{NS}/depth/image_rect_raw",
           "infra1": f"{NS}/infra1/image_rect_raw"}
+INFO = {"color": f"{NS}/color/camera_info", "depth": f"{NS}/depth/camera_info",
+        "infra1": f"{NS}/infra1/camera_info"}
 MAX_DGRAM = 65000
 
 
@@ -67,28 +72,55 @@ class Bridge(Node):
         self.res: dict = {}
         self.want = {"streams": [], "fps": 5, "width": 640, "quality": 60}
         self.lock = threading.Lock()
-        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST)
-        for k, topic in TOPICS.items():
-            self.create_subscription(Image, topic, lambda m, k=k: self._on(k, m), qos)
+        self.qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST)
+        # rates: camera_info, raw (counted, not unpacked). Each message costs rclpy about 1.5 ms here,
+        # so while nobody watches only depth is counted; a stream being watched is counted too.
+        self.res_t: dict = {}
+        self.info_subs: dict = {}
+        self.subs: dict = {}                 # stream -> image subscription, only while wanted
+        self._subscribe(set())
         self.last_stats = time.time()
         self.next_frame = 0.0
-        self.create_timer(0.02, self._tick)
+        self.create_timer(0.1, self._tick)           # frames go out at most 10 per second
+
+    def _info(self, k: str, raw: bytes) -> None:
+        self.counts[k] += 1
+        now = time.time()
+        if now - self.res_t.get(k, 0) > 5.0:          # the size: one message unpacked every 5 s
+            self.res_t[k] = now
+            msg = deserialize_message(raw, CameraInfo)
+            self.res[k] = f"{msg.width}x{msg.height}"
 
     def _on(self, k: str, msg: Image) -> None:
-        self.counts[k] += 1
-        self.res[k] = f"{msg.width}x{msg.height}"
         with self.lock:
             self.latest[k] = msg
+
+    def _subscribe(self, wanted: set) -> None:
+        """Image subscriptions follow what the console wants (on the executor thread)."""
+        counted = wanted | {"depth"}
+        for k in [k for k in self.info_subs if k not in counted]:
+            self.destroy_subscription(self.info_subs.pop(k))
+            self.counts[k] = 0
+        for k in counted - set(self.info_subs):
+            self.info_subs[k] = self.create_subscription(CameraInfo, INFO[k], lambda m, k=k: self._info(k, m),
+                                                         self.qos, raw=True)
+        for k in [k for k in self.subs if k not in wanted]:
+            self.destroy_subscription(self.subs.pop(k))
+            with self.lock:
+                self.latest.pop(k, None)
+        for k in wanted - set(self.subs):
+            self.subs[k] = self.create_subscription(Image, TOPICS[k], lambda m, k=k: self._on(k, m), self.qos)
 
     def _tick(self) -> None:
         now = time.time()
         if now - self.last_stats >= 1.0:
             span = now - self.last_stats
-            hz = {k: round(n / span, 1) for k, n in self.counts.items()}
+            hz = {k: round(n / span, 1) for k, n in self.counts.items() if k in self.info_subs}
             self.counts = {k: 0 for k in TOPICS}
             self.last_stats = now
             self.sock.sendto(b"S" + json.dumps({"hz": hz, "res": self.res}).encode(), self.dest)
         want = self.want
+        self._subscribe(set(want["streams"]))
         if not want["streams"] or now < self.next_frame:
             return
         self.next_frame = now + 1.0 / max(float(want["fps"]), 0.2)

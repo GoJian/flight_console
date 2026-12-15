@@ -89,7 +89,7 @@ class Guard:
             for r in msg["rules"]:
                 r.setdefault("checks", checks.get(r["text"]))
             st.update(rules=msg["rules"], active=msg["active"], samples=msg["samples"],
-                      eval_ms=msg["eval_ms"], t=msg["t"])
+                      eval_ms=msg["eval_ms"], t=msg["t"], window_s=msg.get("window_s"))
         elif kind == "violation":
             st["violations"] += 1
             self.events.add("guard", f"violation: {self._text(msg['tag'])}", "warning", tag=msg["tag"])
