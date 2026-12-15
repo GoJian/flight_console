@@ -231,8 +231,9 @@
     const s = lm.sites || [];
     setVal('lm-sites', s.length ? `${s.length} · best ${s[0].dist_m} m` : 'none found', s.length ? 'good' : '');
     const p = lm.product;
-    setVal('lm-prod', !p ? 'off' : p.writing ? `writing · ${p.blocks_written || 0} blocks` : `stopped: ${p.stopped || '?'}`,
-           !p ? '' : p.writing ? 'good' : 'bad');
+    setVal('lm-prod', !p ? 'off' : p.writing ? `writing · ${p.blocks_written || 0} blocks`
+           : p.waiting ? 'starts when the drone moves' : `stopped: ${p.stopped || '?'}`,
+           !p ? '' : p.writing ? 'good' : p.waiting ? '' : 'bad');
     $('lm-prod').title = p ? p.dir : '';
   }
 

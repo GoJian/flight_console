@@ -61,9 +61,9 @@ class LiveMap:
             "nearest_m": haz.get("nearest_m"), "sectors": haz.get("sectors"),
             "up_m": haz.get("up_m"), "down_m": haz.get("down_m"),
             "sites": land.get("sites") or [], "home": mp.get("home"),
-            "product": {k: prod.get(k) for k in ("dir", "writing", "stopped", "blocks_written", "snapshots")}
+            "product": {k: prod.get(k) for k in ("dir", "writing", "stopped", "waiting", "blocks_written", "snapshots")}
             if prod else None,
-            "keeper": bool(mp),
+            "moving": mp.get("moving"), "keeper": bool(mp),
         }
 
     def view(self) -> Optional[bytes]:
