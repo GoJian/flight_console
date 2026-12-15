@@ -293,7 +293,7 @@ function renderSensors() {
   const cam = S.status && S.status.camera, v = S.v || {}, r = S.rates || {};
   const hz = (k) => (r[k] ? `${r[k]} Hz` : null);
   if (!cam) setVal('x-cam', 'not used (--no-camera)');
-  else setVal('x-cam', cam.live ? `${cam.source === 'preview' ? 'preview' : 'recording'}${cam.res && cam.res.depth ? ` · ${cam.res.depth}` : ''}`
+  else setVal('x-cam', cam.live ? `${cam.source === 'preview' ? 'preview' : cam.source === 'live map' ? 'live map' : 'recording'}${cam.res && cam.res.depth ? ` · ${cam.res.depth}` : ''}`
     : cam.bridge ? 'idle' : 'bridge down', cam.live ? 'good' : '');
   setVal('x-camhz', cam && cam.live ? ['color', 'depth', 'infra1'].map((k) => `${Math.round((cam.hz || {})[k] || 0)}`).join(' / ') + ' Hz' : '--');
   $('x-camhz').title = 'colour / depth / infrared frames per second';
@@ -351,6 +351,7 @@ function renderStatus() {
   if (cam) setPreview(cam.preview_on);
   renderSensors();
   renderSlam(st.slam);
+  if (window.LiveMapPanel) window.LiveMapPanel.status(st.live_map);
   renderStaged(st.mission);
 }
 

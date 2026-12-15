@@ -35,10 +35,16 @@ Tailscale. Same look as sim.aeromosaix.cloud and slam.aeromosaix.cloud.
   the simulator's `mission-progress.js` ported to `progress.py`: which waypoint PX4 flies to
   (MISSION_CURRENT mapped through the next flight's `.plan` items), distance and time to it and to
   the end, % done, flight time, distance flown; it warns when PX4 holds a mission of another size.
-- **Camera & sensors:** the middle column's full width (and **Full screen**): colour, depth or
-  infrared from the recorder's own ROS 2 topics, or the **Preview** camera when nothing records
-  (preview only, nothing saved); under it the depth camera, stream rates, IMU, GPS, range finder and
-  estimator.
+- **Camera & sensors:** the middle column's full width, split in two.
+  - **Left half: the camera** (and **Full screen**): colour, depth or infrared from the ROS 2 topics
+    of the live map or the recorder, or the **Preview** camera when neither runs (preview only,
+    nothing saved). Under it: the depth camera, stream rates, IMU, GPS and range finder.
+  - **Right half: the live map** (live_map ADR 0002): a small WebGL 3D view of the drone's map
+    (`static/livemap.js`, no library). It shows points coloured by height, the drone, the path flown,
+    home and landing spots. Drag, zoom, a Top view and full screen. Under it: tracking, nearest
+    obstacle, height above the surface, landing spots and the map on disk.
+  - The console only reads `/run/live-map/` (`state.json`, `map.json`, `view.bin`). It shows
+    "Live map not running" when live-map.service is off.
 - **Map:** the mission simulator's map and planner (Leaflet 1.9.4, vendored in `static/vendor`;
   satellite or street tiles from Esri / OpenStreetMap when the browser has internet, else a note and
   everything but the tiles). Click to add a waypoint, drag to move, click the route to insert,
@@ -120,6 +126,7 @@ Jazzy with the `~/ros2_ws` overlay for the camera.
 | `recorder_ctl.py` | flight_recorder camera / MAVLink processes, auto-record on arming |
 | `guard.py` | `vsa-guard monitor --jsonl`, restarted at each arming |
 | `camera.py`, `ros/preview_bridge.py` | preview camera and the ROS 2 → JPEG bridge (system Python) |
+| `live_map.py`, `static/livemap.js` | the live map's files → status, `/api/live_map/view`; the page's 3D view |
 | `slam.py`, `sessions.py` | AeroSLAM jobs on sessions; session list |
 | `missions.py` | simulator API, staged missions, `.plan` export, flight reports, re-fly |
 | `system.py` | drone computer health |

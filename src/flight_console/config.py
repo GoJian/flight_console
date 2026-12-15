@@ -57,6 +57,9 @@ DEFAULTS: dict = {
         "preview_profile": "640x360x15",
         "ros_setup": ["/opt/ros/jazzy/setup.bash", "~/ros2_ws/install/setup.bash"],
     },
+    "live_map": {
+        "run_dir": "/run/live-map",  # live-map.service's files (live_map ADR 0002); read only
+    },
     "aeroslam": {
         "python": "~/Flight_Autonomy/aeroslam/.venv/bin/python",
         "upload_url": "https://slam.aeromosaix.cloud",

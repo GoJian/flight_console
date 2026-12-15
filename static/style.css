@@ -586,9 +586,23 @@ a.btn { text-decoration: none; }
 #t-link { margin: 8px 0 0; }
 .telem-card .battery-bar { margin: 4px 0; }
 #mp-mismatch { margin: 8px 0 0; }
-/* camera: whole middle width; sensors in a strip under it */
-.camgrid { grid-template-columns: 1fr; }
+/* camera (left half) and live map (right half), each with a strip of cards under it */
+.camgrid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.camcol, .mapcol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .telem-grid.sensors { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1300px) { .camgrid { grid-template-columns: 1fr; } }
+.lmwrap { background: #0b0d12; }
+.lmwrap canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.lmwrap canvas:active { cursor: grabbing; }
+.lmwrap .over { pointer-events: none; }
+.lmbar { position: absolute; left: 8px; top: 6px; display: flex; gap: 6px; }
+.lmbar .btn { padding: 1px 7px; }
+.lmlegend { position: absolute; left: 10px; bottom: 6px; display: flex; gap: 10px; font-size: 11px; color: #aab2c8; pointer-events: none; }
+.lmlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.lmlegend .lg-lo { background: #2c7bb6; } .lmlegend .lg-hi { background: #d7191c; }
+.lmlegend .lg-site { background: transparent; border: 2px solid #22c55e; border-radius: 50%; }
+.lmlegend .lg-trail { background: #fbbf24; height: 3px; vertical-align: 3px; }
+.lmwrap:fullscreen { aspect-ratio: auto; border-radius: 0; }
 /* recorder, in the camera block */
 .recbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: -2px 0 10px; font-size: 12px; }
 .recbar select { font-size: 12px; padding: 3px 6px; color: var(--text); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; }
@@ -642,3 +656,4 @@ a.btn { text-decoration: none; }
 #btn-control.mine { border-color: var(--accent); color: var(--accent); }
 .modebtns { display: inline-flex; gap: 6px; } .modebtns[hidden] { display: none; }
 .btn.warnbtn { border-color: var(--warn, #c90); }
+.camgrid .telem-card .val.small { white-space: normal; overflow-wrap: anywhere; }

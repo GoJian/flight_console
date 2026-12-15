@@ -24,6 +24,7 @@ from .fc_link import FcLink
 from .guard import Guard
 from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
+from .live_map import LiveMap
 from .missions import GEN_PARAMS, PATHS, Missions
 from .progress import MissionProgress
 from .proc import clean_env
@@ -51,7 +52,8 @@ class Console:
             host, port = str(hp).rsplit(":", 1)
             targets.append((host, int(port)))
         self.fc = FcLink(str(fc["source"]), int(fc["baud"]), targets, self.vehicle, self.events) if with_fc else None
-        self.camera = Camera(cfg, self.events) if with_camera else None
+        self.live_map = LiveMap(cfg["live_map"]["run_dir"])
+        self.camera = Camera(cfg, self.events, live_map=self.live_map.running) if with_camera else None
         self.recorder = RecorderControl(cfg, self.events, self.camera)
         self.guard_rules = GuardRules(cfg, self.events, is_armed=lambda: bool(self.vehicle.v.get("armed")))
         self.guard = Guard(cfg, self.events, rules=self.guard_rules)
@@ -120,6 +122,7 @@ class Console:
                 "fc": dict(self.fc.status) if self.fc else None,
                 "router": router_status(),
                 "slam": self.slam.status(),
+                "live_map": self.live_map.status(),
                 "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints", "cruiseSpeed")}
                 if st else None,
                 "sim_key": bool(self.missions.sim.key), "sim_url": self.missions.sim.url}
@@ -409,6 +412,20 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         if not console.camera:
             raise HTTPException(409, "camera disabled")
         return console.camera.set_preview(bool(body.get("on")), who=who(request))
+
+    @app.get("/api/live_map")
+    def live_map_status():
+        return {"status": console.live_map.status(), "map": console.live_map.map()}
+
+    @app.get("/api/live_map/view")
+    def live_map_view(request: Request):
+        data = console.live_map.view()
+        if data is None:
+            return Response(status_code=204)
+        tag = f'"{hash(data) & 0xffffffff:x}"'
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers={"ETag": tag})
+        return Response(data, media_type="application/octet-stream", headers={"ETag": tag, "Cache-Control": "no-cache"})
 
     # ---- sessions and AeroSLAM ----------------------------------------------------------------------
     @app.get("/api/sessions")

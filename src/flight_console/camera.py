@@ -1,7 +1,9 @@
 """Camera preview: the ROS 2 bridge (ros/preview_bridge.py) and, when nothing records, a preview
 camera. Only one program can open the RealSense: the recorder's camera launch has priority, so
 the preview camera is stopped before a camera recording starts and restarted after it ends.
-While recording, the bridge reads the recorder's own topics (measured: recording unaffected)."""
+While recording, the bridge reads the recorder's own topics (measured: recording unaffected).
+While the live map runs (live-map.service) it holds the camera: no preview camera is started and
+the bridge shows the live map's topics (the same names)."""
 from __future__ import annotations
 
 import json
@@ -15,8 +17,9 @@ from .proc import Child, clean_env, ros_bash
 
 
 class Camera:
-    def __init__(self, cfg, events):
+    def __init__(self, cfg, events, live_map=lambda: False):
         self.cfg, self.events = cfg, events
+        self.live_map = live_map          # () -> True while live-map.service holds the camera
         c = cfg["camera"]
         self.port = int(c["bridge_port"])
         self.setup = list(c["ros_setup"])
@@ -122,6 +125,8 @@ class Camera:
     def _start_preview(self) -> None:
         if self.preview and self.preview.running:
             return
+        if self.live_map():
+            return                        # the live map's camera is already streaming
         p = self.profile
         cmd = ("ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=camera "
                f"enable_color:=true enable_depth:=true enable_infra1:=true enable_infra2:=false "
@@ -154,7 +159,8 @@ class Camera:
     def status(self) -> dict:
         s = self.stats
         live = bool(s.get("t") and time.time() - s["t"] < 3 and any(v > 0 for v in s.get("hz", {}).values()))
-        source = "recorder" if self.recording else ("preview" if self.preview and self.preview.running else None)
+        source = ("live map" if self.live_map() else "recorder" if self.recording
+                  else "preview" if self.preview and self.preview.running else None)
         return {"bridge": bool(self.bridge and self.bridge.running), "preview_on": self.preview_wanted,
                 "preview_running": bool(self.preview and self.preview.running), "source": source,
                 "live": live, "hz": s.get("hz", {}), "res": s.get("res", {})}

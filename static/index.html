@@ -199,6 +199,7 @@
         <label class="toggle small m0"><input type="checkbox" id="r-auto"> Auto: start on arming, stop <span id="r-after">10</span> s after disarming</label>
       </div>
       <div class="camgrid">
+      <div class="camcol">
       <div class="camwrap"><img id="cam" alt="Camera preview" hidden><div class="over" id="cam-over">Camera off</div><span class="hz" id="cam-hz"></span></div>
       <div class="telem-grid sensors" id="sensors">
         <div class="telem-card"><label>Depth camera</label><span class="val small" id="x-cam">--</span></div>
@@ -206,6 +207,26 @@
         <div class="telem-card"><label>IMU</label><span class="val num small" id="x-imu">--</span></div>
         <div class="telem-card"><label>GPS</label><span class="val num small" id="x-gps">--</span></div>
         <div class="telem-card"><label>Range finder</label><span class="val num small" id="x-range">--</span></div>
+      </div>
+      </div>
+      <div class="mapcol" aria-label="Live map">
+      <div class="camwrap lmwrap" id="lm-wrap">
+        <canvas id="lm-canvas" aria-label="Live 3D map around the drone: drag to turn, wheel to zoom, double-click to reset"></canvas>
+        <div class="over" id="lm-over">Live map not running</div>
+        <span class="hz" id="lm-hz"></span>
+        <div class="lmbar">
+          <div class="seg" role="group" aria-label="Map view"><button type="button" data-lmview="3d" class="on">3D</button><button type="button" data-lmview="top">Top</button></div>
+          <button class="btn btn-sm" id="lm-full" type="button" title="Show the map full screen (Esc to leave)">&#x26F6;</button>
+        </div>
+        <div class="lmlegend"><span><i class="lg-lo"></i>low</span><span><i class="lg-hi"></i>high</span><span><i class="lg-site"></i>landing spot</span><span><i class="lg-trail"></i>path</span></div>
+      </div>
+      <div class="telem-grid sensors" id="lm-cards">
+        <div class="telem-card"><label>Live map</label><span class="val small" id="lm-track">--</span></div>
+        <div class="telem-card" title="Nearest surface in the map, and in which direction"><label>Nearest obstacle</label><span class="val num small" id="lm-near">--</span></div>
+        <div class="telem-card" title="Height above the surface below, from the map"><label>Above surface</label><span class="val num small" id="lm-down">--</span></div>
+        <div class="telem-card" title="Flat, fully seen, clear pads the map found (best first)"><label>Landing spots</label><span class="val num small" id="lm-sites">--</span></div>
+        <div class="telem-card" title="The full map is written to the drone's disk for better maps afterwards"><label>Map on disk</label><span class="val small" id="lm-prod">--</span></div>
+      </div>
       </div>
       </div>
     </section>
@@ -249,6 +270,7 @@
 </main>
 <script src="/static/vendor/leaflet/leaflet.js"></script>
 <script src="/static/planner.js"></script>
+<script src="/static/livemap.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
