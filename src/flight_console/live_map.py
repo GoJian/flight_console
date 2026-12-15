@@ -1,5 +1,6 @@
 """The live map, read from its files (live_map ADR 0001/0002). The console starts nothing here and
-imports no ROS: live-map.service writes, the console reads.
+imports no ROS: live-map.service writes, the console reads. The one control is Reset map: restart
+the service (a fresh map, odometry from 0 again), refused while recording or armed.
 
   <run_dir>/state.json   aeromosaix.live_map/1: sensors, tracking, map rate, problems
   <run_dir>/map.json     aeromosaix.live_map.map/1: hazards, landing spots, the way home, product
@@ -8,6 +9,7 @@ imports no ROS: live-map.service writes, the console reads.
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from pathlib import Path
 from typing import Optional
@@ -27,10 +29,29 @@ def _read(path: Path, schema: str, now: float, max_age_s: float) -> Optional[dic
 
 
 class LiveMap:
-    def __init__(self, run_dir: str | Path = "/run/live-map", max_age_s: float = 3.0):
+    def __init__(self, run_dir: str | Path = "/run/live-map", max_age_s: float = 3.0,
+                 unit: str = "live-map.service", reset_gap_s: float = 30, run=subprocess.run):
         self.dir = Path(run_dir)
         self.max_age_s = max_age_s
         self._view = (None, None)        # (mtime_ns, bytes)
+        self.unit, self.reset_gap_s, self._run = unit, reset_gap_s, run
+        self.last_reset = 0.0
+
+    def reset(self, refusal: Optional[str] = None) -> dict:
+        """Restart live-map.service: the map is cleared and odometry starts again at 0 where the drone
+        is. The saved map run stays on disk; a new one starts. Allowed for this user by a polkit rule
+        that names only this unit and the restart verb (install_service.sh)."""
+        if refusal:
+            raise RuntimeError(refusal)
+        wait = self.last_reset + self.reset_gap_s - time.time()
+        if wait > 0:
+            raise RuntimeError(f"the map was just reset; again in {wait:.0f} s")
+        r = self._run(["systemctl", "restart", "--no-block", self.unit], capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            raise RuntimeError(f"could not restart {self.unit}: {(r.stderr or r.stdout).strip()[:200]}")
+        self.last_reset = time.time()
+        self._view = (None, None)
+        return {"ok": True, "unit": self.unit}
 
     def state(self, now: float | None = None) -> Optional[dict]:
         return _read(self.dir / "state.json", STATE_SCHEMA, now or time.time(), self.max_age_s)

@@ -61,6 +61,8 @@ DEFAULTS: dict = {
     },
     "live_map": {
         "run_dir": "/run/live-map",  # live-map.service's files (live_map ADR 0002); read only
+        "unit": "live-map.service",  # Reset map restarts it (polkit rule from install_service.sh)
+        "reset_gap_s": 30,           # at most one reset per this many seconds
     },
     "aeroslam": {
         "python": "~/Flight_Autonomy/aeroslam/.venv/bin/python",

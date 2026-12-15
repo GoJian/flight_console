@@ -18,7 +18,9 @@
   Do not add files to session folders (their formats are flight_recorder's contract); console
   state goes in `~/Flight_Data/console/`.
 - The live map panel only reads live-map.service's files in `/run/live-map/` (live_map ADR 0002);
-  the console starts no mapping and imports no ROS for it. While the live map runs it holds the
+  the console starts no mapping and imports no ROS for it. Its one control is Reset map: `systemctl
+  restart live-map.service`, refused while recording or armed, allowed by a polkit rule naming only
+  that unit and verb (install_service.sh). Never widen that rule. While the live map runs it holds the
   camera: never start the preview camera then.
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.

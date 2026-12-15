@@ -606,6 +606,7 @@ a.btn { text-decoration: none; }
 .lmwrap .over { pointer-events: none; }
 .lmbar { position: absolute; left: 8px; top: 6px; display: flex; gap: 6px; }
 .lmbar .btn { padding: 1px 7px; }
+.lmbar .lmreset { opacity: .45; } .lmbar .lmreset:hover, .lmbar .lmreset:focus-visible { opacity: 1; }
 .lmlegend { position: absolute; left: 10px; bottom: 6px; display: flex; gap: 10px; font-size: 11px; color: #aab2c8; pointer-events: none; }
 .lmlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .lmlegend .lg-lo { background: #2c7bb6; } .lmlegend .lg-hi { background: #d7191c; }

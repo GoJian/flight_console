@@ -226,6 +226,14 @@
     document.querySelectorAll('[data-lmview]').forEach((x) => x.classList.toggle('on', x === b));
     draw();
   }));
+  $('lm-reset').addEventListener('click', async () => {
+    if (!confirm('Reset the live map? The map is cleared and odometry starts again at 0 here. The saved map stays on disk.')) return;
+    try {
+      const r = await fetch('/api/live_map/reset', { method: 'POST' });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); alert(`Map not reset: ${e.detail || r.status}`); return; }
+      V.meta = null; V.n = 0; V.etag = null; V.userTurned = false; V.userZoomed = false; draw(); $('lm-odo').textContent = '';
+    } catch (e) { alert('Map not reset: no answer from the drone'); }
+  });
   $('lm-full').addEventListener('click', () => {
     const w = $('lm-wrap'); if (document.fullscreenElement) document.exitFullscreen(); else if (w.requestFullscreen) w.requestFullscreen();
   });

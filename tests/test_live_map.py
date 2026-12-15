@@ -87,3 +87,31 @@ def test_preview_camera_is_not_started_while_the_live_map_holds_it(cfg):
     finally:
         C.Child = orig
     assert started == [] and cam.status()["source"] == "live map"
+
+
+def test_reset_restarts_only_the_live_map_and_refuses_when_busy(client):
+    import subprocess
+    c, run = client
+    console = c.app.state.console if hasattr(c.app.state, "console") else None
+    lm = next(r.endpoint for r in c.app.routes if getattr(r, "path", "") == "/api/live_map/reset").__closure__
+    calls = []
+    from flight_console.live_map import LiveMap
+    target = None
+    for cell in lm:
+        if hasattr(cell.cell_contents, "live_map"):
+            target = cell.cell_contents
+    assert target is not None
+    target.live_map._run = lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")
+    r = c.post("/api/live_map/reset")
+    assert r.status_code == 200 and calls == [["systemctl", "restart", "--no-block", "live-map.service"]]
+    r = c.post("/api/live_map/reset")                       # again at once: refused, nothing run
+    assert r.status_code == 409 and "just reset" in r.json()["detail"] and len(calls) == 1
+    target.live_map.last_reset = 0
+    target.vehicle.v["armed"] = True
+    r = c.post("/api/live_map/reset")
+    assert r.status_code == 409 and "armed" in r.json()["detail"] and len(calls) == 1
+    target.vehicle.v["armed"] = False
+    target.live_map._run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "Access denied")
+    r = c.post("/api/live_map/reset")
+    assert r.status_code == 409 and "Access denied" in r.json()["detail"]
+    assert isinstance(target.live_map, LiveMap)

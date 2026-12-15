@@ -52,7 +52,9 @@ class Console:
             host, port = str(hp).rsplit(":", 1)
             targets.append((host, int(port)))
         self.fc = FcLink(str(fc["source"]), int(fc["baud"]), targets, self.vehicle, self.events) if with_fc else None
-        self.live_map = LiveMap(cfg["live_map"]["run_dir"])
+        lm = cfg["live_map"]
+        self.live_map = LiveMap(lm["run_dir"], unit=lm.get("unit", "live-map.service"),
+                                reset_gap_s=lm.get("reset_gap_s", 30))
         self.camera = Camera(cfg, self.events, live_map=self.live_map.running) if with_camera else None
         self.recorder = RecorderControl(cfg, self.events, self.camera)
         self.guard_rules = GuardRules(cfg, self.events, is_armed=lambda: bool(self.vehicle.v.get("armed")))
@@ -418,6 +420,17 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
     @app.get("/api/live_map")
     def live_map_status():
         return {"status": console.live_map.status(), "map": console.live_map.map()}
+
+    @app.post("/api/live_map/reset")
+    def live_map_reset(request: Request):
+        why = ("a recording is running: it takes the camera from the live map" if console.recorder.status()["recording"]
+               else "the drone is armed" if console.vehicle.v.get("armed") else None)
+        try:
+            r = console.live_map.reset(why)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        console.events.add("live map", f"map reset: live-map.service restarted (by {who(request)})", "info")
+        return r
 
     @app.get("/api/live_map/view")
     def live_map_view(request: Request):
