@@ -5,7 +5,7 @@
 
 const $ = (id) => document.getElementById(id);
 const S = {
-  v: {}, status: {}, system: {}, rates: {}, track: [], history: [], events: [], lastSeq: 0,
+  v: {}, status: {}, system: {}, rates: {}, track: [], history: [], events: [], guardEvents: [], lastSeq: 0,
   level: null, rtt: null, lastTick: 0, connected: false, flightNo: null, streams: [], host: '',
 };
 const fmt = (x, d = 1, unit = '') => (x === null || x === undefined || Number.isNaN(x)) ? '--' : `${Number(x).toFixed(d)}${unit}`;
@@ -367,6 +367,7 @@ function renderStatus() {
   renderSensors();
   renderSlam(st.slam);
   if (window.LiveMapPanel) window.LiveMapPanel.status(st.live_map);
+  renderEvents();
   renderStaged(st.mission);
 }
 
@@ -405,19 +406,79 @@ setInterval(() => {
 }, 500);
 
 // ------------------------------------------------------------------ events
+// Three channels (Flight / Guard / System, as events.py classifies them). By default only the notable
+// ones: notice and above, and every PX4 message; "all" adds the routine ones. Errors show in every tab.
+// Guard: one line per rule (broken now or not, how many times, last time) instead of every change.
+const EV = { tab: localStorage.getItem('evtab') || 'flight', all: localStorage.getItem('evall') === '1' };
+const evCh = (e) => e.ch || (e.source === 'guard' ? 'guard' : ['px4', 'fc', 'command'].includes(e.source) ? 'flight' : 'system');
+const evNotable = (e) => e.level !== 'info' && e.level !== 'debug' || e.source === 'px4';
+const evSerious = (e) => e.level === 'error' || e.level === 'critical';
 function addEvents(list) {
   for (const e of list) {
     if (e.seq && e.seq <= S.lastSeq) continue;
     if (e.seq) S.lastSeq = e.seq;
-    S.events.push(e);
+    (evCh(e) === 'guard' ? S.guardEvents : S.events).push(e);
   }
-  if (S.events.length > 400) S.events.splice(0, S.events.length - 400);
-  $('events').innerHTML = S.events.slice(-200).reverse().map((e) =>
-    `<li class="${esc(e.level)}"><span>${hhmmss(e.t)}</span><span class="src">${esc(e.source)}</span><span>${esc(e.text)}</span></li>`).join('');
-  $('ev-meta').textContent = `${S.events.length}`;
+  if (S.events.length > 600) S.events.splice(0, S.events.length - 600);
+  if (S.guardEvents.length > 500) S.guardEvents.splice(0, S.guardEvents.length - 500);
+  renderEvents();
   if (list.some((e) => ['recorder', 'aeroslam', 'missions'].includes(e.source))) { loadSessions(); }
   if (list.some((e) => e.source === 'missions')) loadMissions();
 }
+
+function guardRules() {
+  // per rule: the guard's own status (text, violated now, count: as in the Guard panel), with the last
+  // violation time from the events this page holds; rules only seen in events are added from those
+  const last = new Map(), seen = new Map();
+  for (const e of S.guardEvents) {
+    if (!e.tag) continue;
+    const on = e.text.startsWith('violation');
+    if (on) last.set(e.tag, e.t);
+    const r = seen.get(e.tag) || { text: e.text.replace(/^(violation|cleared): /, ''), n: 0 };
+    if (on) r.n += 1;
+    r.on = on; seen.set(e.tag, r);
+  }
+  const g = (S.status && S.status.guard) || {};
+  if (g.rules && g.rules.length) {
+    return g.rules.filter((r) => r.evaluated !== false).map((r) => ({
+      text: r.text, tag: r.tag, on: !!r.violated_now, n: r.violation_count || 0, last: last.get(r.tag) || 0 }));
+  }
+  return [...seen.entries()].map(([tag, r]) => ({ ...r, tag, last: last.get(tag) || 0 }));
+}
+function evLine(e) {
+  return `<li class="${esc(e.level)}"><span>${hhmmss(e.t)}</span><span class="src">${esc(e.source)}</span><span>${esc(e.text)}</span></li>`;
+}
+function renderEvents() {
+  const rules = guardRules(), broken = rules.filter((r) => r.on).length;
+  $('ev-n-guard').textContent = broken ? String(broken) : '';
+  document.querySelectorAll('[data-evtab]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.evtab === EV.tab); b.setAttribute('aria-selected', b.dataset.evtab === EV.tab ? 'true' : 'false');
+  });
+  $('ev-all').checked = EV.all;
+  const serious = (e) => evSerious(e) && evCh(e) !== EV.tab;
+  let html = '';
+  if (EV.tab === 'guard' && !EV.all) {
+    html = rules.sort((a, b) => (b.on - a.on) || (b.last - a.last)).map((r) =>
+      `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation, as in the Guard panel">`
+      + `<span>${r.last ? hhmmss(r.last) : ''}</span><span>${r.on ? '● ' : ''}${esc(r.text)}</span>`
+      + `<span class="num">${r.n}${r.on ? ' · now' : ''}</span></li>`).join('');
+    const other = S.guardEvents.filter((e) => !e.tag && evNotable(e)).concat(S.events.filter(serious));
+    html += other.sort((a, b) => b.seq - a.seq).slice(0, 100).map(evLine).join('');
+  } else {
+    const pool = EV.tab === 'guard' ? S.guardEvents : S.events.filter((e) => evCh(e) === EV.tab);
+    const shown = pool.filter((e) => EV.all || evNotable(e)).concat(EV.tab === 'guard' ? S.events.filter(serious) : S.guardEvents.filter(serious).concat(S.events.filter(serious)));
+    html = shown.sort((a, b) => b.seq - a.seq).slice(0, 200).map(evLine).join('');
+  }
+  $('events').innerHTML = html || `<li class="empty">${EV.all ? 'Nothing yet.' : 'Nothing notable. Tick "all" for the routine events.'}</li>`;
+}
+document.querySelectorAll('[data-evtab]').forEach((b) => b.addEventListener('click', () => {
+  EV.tab = b.dataset.evtab; try { localStorage.setItem('evtab', EV.tab); } catch (e) { /* private mode */ }
+  renderEvents();
+}));
+$('ev-all').addEventListener('change', (e) => {
+  EV.all = e.target.checked; try { localStorage.setItem('evall', EV.all ? '1' : '0'); } catch (x) { /* private mode */ }
+  renderEvents();
+});
 
 // ------------------------------------------------------------------ map (local north/east, no tiles needed)
 function drawMap() { if (typeof Planner !== 'undefined') Planner.drawOverlays(); }

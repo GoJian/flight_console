@@ -271,7 +271,12 @@
     </section>
 
     <section class="panel" aria-labelledby="h-ev">
-      <div class="panel-header-row"><h2 id="h-ev">Events</h2><span class="badge" id="ev-meta"></span></div>
+      <div class="panel-header-row evhead"><h2 id="h-ev">Events</h2>
+        <div class="seg evtabs" role="tablist" aria-label="Event channel">
+          <button type="button" role="tab" data-evtab="flight" title="PX4's messages, arming, the flight controller link, commands to PX4">Flight</button><button type="button" role="tab" data-evtab="guard" title="vsa_guard: one line per rule (broken now, how often, last time)">Guard<span class="evn" id="ev-n-guard"></span></button><button type="button" role="tab" data-evtab="system" title="Recorder, camera, live map, AeroSLAM, sessions, missions, the console">System</button>
+        </div>
+        <label class="toggle small m0" title="Also the routine (info) events, and every guard change one by one"><input type="checkbox" id="ev-all"> all</label>
+      </div>
       <ul class="events" id="events"></ul>
     </section>
   </div>
