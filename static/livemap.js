@@ -308,6 +308,7 @@
       if (!V.live) msg = lm ? 'Live Preview off: the live map keeps mapping; press Live Preview to see it' : 'Live map not running (live-map.service)';
       else if (!lm) msg = V.service === 'inactive' ? 'Live map paused: press ▶ to resume (a fresh map)'
                           : V.service === 'activating' || V.service === 'active' ? 'Live map starting …'
+                          : V.service === 'failed' ? 'Live map failed (crashed and not restarting): see journalctl -u live-map; ▶ starts it again'
                           : 'Live map not running (live-map.service)';
       else if (!lm.keeper) msg = 'Map keeper not running';
       else if (!lm.pose) msg = 'Waiting for a position from visual odometry …';
