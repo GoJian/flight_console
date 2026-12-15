@@ -53,7 +53,8 @@
         <div class="telem-card"><label title="Estimator (EKF)">EKF</label><span id="t-ekf" class="val small">--</span></div>
         <div class="telem-card"><label>Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
         <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
-        <div class="telem-card span2"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
+        <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
+        <div class="telem-card"><label title="Can commands reach PX4? fc_router's TX watchdog on TELEM2. 'direct' = no router, the console reads TELEM2 itself (listen-only).">Cmd link</label><span id="t-cmd" class="val small">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt armrow">

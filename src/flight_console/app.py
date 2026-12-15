@@ -103,10 +103,24 @@ class Console:
         return {"recorder": self.recorder.status(), "guard": self.guard.status(),
                 "camera": self.camera.status() if self.camera else None,
                 "fc": dict(self.fc.status) if self.fc else None,
+                "router": router_status(),
                 "slam": self.slam.status(),
                 "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints", "cruiseSpeed")}
                 if st else None,
                 "sim_key": bool(self.missions.sim.key), "sim_url": self.missions.sim.url}
+
+
+ROUTER_STATUS = Path("/run/fc-router/status.json")   # fc_router's TX watchdog (record 0001, stage B)
+
+
+def router_status(path: Path = ROUTER_STATUS, now: float | None = None) -> dict | None:
+    """fc_router's state, or None when no router runs (the console reads TELEM2 itself)."""
+    try:
+        st = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    st["fresh"] = (now or time.time()) - (st.get("updated") or 0) < 5
+    return st
 
 
 def _networks(cfg) -> list:
