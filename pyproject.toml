@@ -26,4 +26,6 @@ build-backend = "hatchling.build"
 packages = ["src/flight_console"]
 
 [tool.pytest.ini_options]
-markers = ["hardware: needs the flight controller, the RealSense or ROS 2 on the drone"]
+markers = ["hardware: needs the flight controller, the RealSense or ROS 2 on the drone",
+           "sitl: needs fc_router's `fc-router sitl-stack` (the server's PX4 SITL over SSH)"]
+addopts = "-m 'not sitl'"

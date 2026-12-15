@@ -58,9 +58,19 @@
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt armrow">
-        <button class="btn btn-sm gated" type="button" disabled
-          title="Arming sends a command to PX4. Proposed in flight_console ADR 0002 (confirmation step, checks, SITL tests); not enabled until signed off.">Arm … (not enabled)</button>
-        <span class="note m0">Arm with RC or QGroundControl.</span>
+        <button class="btn btn-sm" id="btn-control" type="button" disabled
+          title="One page at a time may arm or disarm; the others are view-only">Take control</button>
+        <button class="btn btn-sm gated" id="btn-arm" type="button" disabled
+          title="Arm or disarm PX4 through fc-command (ADR 0002). Not available until commands are enabled on this drone.">Arm …</button>
+        <span class="note m0" id="cmd-note">Arm with RC or QGroundControl.</span>
+      </div>
+      <div class="cmdpanel" id="cmd-panel" hidden>
+        <div class="row"><strong id="cmd-title">Arm</strong><span class="spacer"></span>
+          <button class="btn btn-sm" id="cmd-cancel" type="button">Cancel</button></div>
+        <ul class="cmdchecks" id="cmd-checks"></ul>
+        <button class="btn btn-block hold" id="cmd-hold" type="button" disabled>Hold to arm</button>
+        <div class="holdbar" aria-hidden="true"><div id="cmd-hold-fill"></div></div>
+        <p class="note m0" id="cmd-result"></p>
       </div>
       <p class="note" id="v-unhealthy"></p>
     </section>

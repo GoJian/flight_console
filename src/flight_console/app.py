@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .camera import Camera
+from .commands import OPS, CommandControl
 from .config import REPO, Config
 from .events import EventLog
 from .fc_link import FcLink
@@ -61,6 +62,7 @@ class Console:
         self.vehicle.arm_listeners += [self.recorder.on_arm, self.guard.on_arm]
         self.progress = MissionProgress()
         self._prog = (0.0, None)
+        self.commands = CommandControl(cfg["commands"], self.events, self.vehicle, router_status)
 
     def start(self) -> None:
         self.events.add("console", "flight console started", "info")
@@ -276,6 +278,13 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         h = request.client.host if request.client else "?"
         return h[7:] if h.startswith("::ffff:") else h          # IPv4 seen through the dual-stack socket
 
+    def client_id(request: Request) -> str:
+        """The page (browser tab) making the request: a random id it keeps in sessionStorage."""
+        c = request.headers.get("x-console-client", "")
+        if not (16 <= len(c) <= 64) or not all(ch.isalnum() or ch in "-_" for ch in c):
+            raise HTTPException(400, "missing or bad X-Console-Client header")
+        return c
+
     def fail(exc: Exception, code: int = 400):
         raise HTTPException(code, str(exc))
 
@@ -308,6 +317,30 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
     def fc():
         return {"link": dict(console.fc.status) if console.fc else None, "rates": console.vehicle.rates(),
                 "received": console.vehicle.received, "lost": console.vehicle.lost}
+
+    # ---- arm / disarm (ADR 0002; record 0001 stage C1): through fc-command ----------------------
+    @app.get("/api/command/status")
+    def command_status(request: Request):
+        c = request.headers.get("x-console-client")
+        return console.commands.status(c if c and 16 <= len(c) <= 64 else None)
+
+    @app.post("/api/control/{action}")
+    def control(action: str, request: Request):
+        if action == "take":
+            return console.commands.take(client_id(request), who(request))
+        if action == "release":
+            return console.commands.release(client_id(request), who(request))
+        raise HTTPException(404)
+
+    @app.post("/api/command/{op}/{step}")
+    def command(op: str, step: str, request: Request, body: dict = Body(default={})):
+        if op not in OPS:
+            raise HTTPException(404)
+        if step == "prepare":
+            return console.commands.prepare(op, client_id(request), who(request))
+        if step == "send":
+            return console.commands.send(op, str(body.get("token", "")), client_id(request), who(request))
+        raise HTTPException(404)
 
     # ---- recorder -------------------------------------------------------------------------------
     @app.post("/api/recorder/start")

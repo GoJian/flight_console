@@ -27,6 +27,17 @@ DEFAULTS: dict = {
         "forward": {"recorder": 14560, "vsa_guard": 14551},
         "extra_forward": [],        # ["host:port", ...] one-way copies, e.g. a listening GCS
     },
+    # arm/disarm through fc-command (ADR 0002; workspace record 0001 stage C1). Off by default:
+    # enabling it on the vehicle is the C1 bench gate and sign-off.
+    "commands": {
+        "enabled": False,
+        "socket": "/run/fc-command/command.sock",
+        "hold_s": 2.0,              # the operator holds Arm this long
+        "disarm_hold_s": 1.0,
+        "token_s": 10.0,            # the checked state is valid this long
+        "control_timeout_s": 10.0,  # a controlling page silent this long loses control
+        "min_battery_pct": 30,
+    },
     "paths": {
         "workspace": "~/Flight_Autonomy",
         "flight_data": "~/Flight_Data",

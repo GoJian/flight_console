@@ -1,9 +1,11 @@
 # 0002: Arming (and disarming) PX4 from the console
 
-Status: **proposed, not signed off**, 2026-12-14. Now stage C1 of the workspace record
+Status: **implemented, SITL tests pass; bench test and sign-off pending**, 2026-12-14. Now stage C1 of the workspace record
 `docs/decisions/0001-command-path-and-onboard-autonomy.md` (the router, command service and autonomy
-around it); the details below still apply to arming. Nothing in this record is implemented. The page
-shows "Arm … (not enabled)". Owner of the decision: the flight-operations lead.
+around it); the details below still apply to arming. Implemented in fc_router (`src/fc_command`, the
+router's `command` endpoint) and here (`commands.py`, the Arm panel); off on the vehicle until the
+bench test (`fc_router/scripts/install_service.sh --commands`). Without it the page shows "Console
+arming is off". Owner of the decision: the flight-operations lead.
 
 ## Context
 
@@ -61,6 +63,16 @@ today.
 
 ## Sign-off
 
-- [ ] SITL tests pass (list):
+- [x] SITL tests pass, 2026-12-14 (PX4 SITL 1.18.0 on the server, through the router's command
+  endpoint):
+  - fc_router `tests/test_sitl_command.py` (7): arm accepted then disarm, one command and one
+    COMMAND_ACK each; PX4 denies arm in AUTO.LAND (TEMPORARILY_REJECTED) and nothing is retried;
+    RC required and none received: refused, nothing sent; link frozen: refused (heartbeat 3.2 s
+    old); the router drops mission, parameter and other-identity messages on the command endpoint
+    (the same request from 1/191 is answered, so the drop is the filter's doing).
+  - flight_console `tests/test_sitl_arm.py` (6), the real console API and telemetry against
+    `fc-router sitl-stack`: disarm, arm, disarm with the hold; a second page is view-only; a
+    replayed token ("no such token") and a late one (11 s > 10 s) send nothing; link lost between
+    prepare and send is refused; PX4's denial reaches the page ("arm not done: …REJECTED").
 - [ ] Bench test, props off:
 - [ ] Approved by, date:

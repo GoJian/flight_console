@@ -23,11 +23,15 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--fc-source", default=None, help="serial device or udp:<port> (overrides fc.source)")
     ap.add_argument("--no-camera", action="store_true", help="no camera preview (no ROS 2 needed)")
+    ap.add_argument("--commands", action="store_true",
+                    help="arm/disarm through fc-command (commands.enabled; ADR 0002, set by fc_router's install_service.sh --commands)")
     args = ap.parse_args(argv)
 
     over: dict = {}
     if args.fc_source:
         over["fc"] = {"source": args.fc_source}
+    if args.commands:
+        over["commands"] = {"enabled": True}
     cfg = config.load(args.config, over)
     host = args.host or cfg["server"]["host"]
     port = args.port or int(cfg["server"]["port"])

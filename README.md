@@ -146,5 +146,11 @@ no files to session folders.
   launch takes ~7 s). Start the recording before arming when the take-off matters; a recorder that
   keeps the camera open and only pauses/resumes would remove the gap (flight_recorder change).
 - AeroSLAM runs after the flight; a live AeroSLAM view needs a ROS 2 node (ADR 0001 §6).
-- Not yet: login and a "who has control" lock (the page trusts the LAN and Tailscale), mission upload to PX4 and guard
-  enforcement (both need their own decision records and sign-off).
+- **Arm/disarm from the console (ADR 0002, stage C1): built, SITL tests pass, off on the vehicle.**
+  One page at a time takes control ("Take control"; released after 10 s without the page). Arm…
+  or Disarm… shows the checks (fc-command, router, PX4 link, on the ground, RC, battery, mode),
+  then a hold of 2 s (arm) or 1 s (disarm) sends it through fc_router's fc-command, which re-checks
+  and sends it once; PX4's answer is shown. The console itself sends no MAVLink. It is enabled with
+  fc_router's `scripts/install_service.sh --commands` at the bench test (props off, RC on), not before.
+- Not yet: login (the page trusts the LAN and Tailscale; control is per page, not per person),
+  mission upload to PX4 and guard enforcement (both need their own decision records and sign-off).

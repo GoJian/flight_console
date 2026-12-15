@@ -622,3 +622,21 @@ a.btn { text-decoration: none; }
 .tl #attitude-canvas { width: 86px; height: 86px; margin: 2px auto; }
 .tl .battery-bar { height: 4px; margin: 2px 0; }
 .armrow { gap: 6px; flex-wrap: nowrap; } .armrow .note { font-size: 11px; white-space: nowrap; }
+
+/* arm / disarm through fc-command (ADR 0002) */
+.spacer { flex: 1; }
+.cmdpanel { margin-top: 8px; padding: 10px; border: 1px solid var(--orange); border-radius: var(--radius); background: var(--surface2); }
+.cmdchecks { list-style: none; margin: 8px 0; padding: 0; font-size: 12px; }
+.cmdchecks li { display: flex; gap: 6px; padding: 2px 0; }
+.cmdchecks li b { min-width: 110px; font-weight: 600; }
+.cmdchecks li::before { width: 14px; flex: none; }
+.cmdchecks li.ok::before { content: "✓"; color: var(--green); }
+.cmdchecks li.warn::before { content: "!"; color: var(--orange); font-weight: 700; }
+.cmdchecks li.fail::before { content: "✗"; color: var(--red); }
+.cmdchecks li.fail { color: var(--red); }
+.btn.hold { border-color: var(--red); color: var(--red); font-weight: 700; user-select: none; touch-action: none; }
+.btn.hold:disabled { border-color: var(--border); color: var(--text-dim); }
+.holdbar { height: 4px; background: var(--well); border-radius: 2px; margin: 4px 0 6px; overflow: hidden; }
+.holdbar div { height: 100%; width: 0; background: var(--red); }
+#cmd-result.good { color: var(--green); } #cmd-result.bad { color: var(--red); }
+#btn-control.mine { border-color: var(--accent); color: var(--accent); }

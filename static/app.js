@@ -765,3 +765,110 @@ $('g-edit-save').onclick = () => saveRules('guard/rules', { rules: collectRules(
 $('g-edit-default').onclick = () => {
   if (confirm('Replace the guard rules with vsa_guard\'s reviewed defaults?')) saveRules('guard/rules/default', { base_version: GE.data.version });
 };
+
+// ------------------------------------------------------------------ arm / disarm through fc-command (ADR 0002)
+// One request per action, never retried (a token is single-use anyway). The page id lives in
+// sessionStorage: each tab is its own page for "one controller at a time".
+const CMD = { client: sessionStorage.getItem('consoleClient'), st: null, prep: null, timer: null, raf: null };
+if (!CMD.client) {
+  CMD.client = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('consoleClient', CMD.client);
+}
+async function ctl(path, body, method = 'POST') {
+  const r = await fetch(`/api/${path}`, {
+    method, headers: { 'Content-Type': 'application/json', 'X-Console-Client': CMD.client },
+    body: method === 'POST' ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(20000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || data.error || `HTTP ${r.status}`);
+  return data;
+}
+function cmdOp() { return S.v && S.v.armed ? 'disarm' : 'arm'; }
+function renderCmd() {
+  const st = CMD.st, op = cmdOp(), mine = !!(st && st.controller && st.controller.mine);
+  const avail = !!(st && st.enabled && st.fc_enabled);
+  const ctlBtn = $('btn-control'), armBtn = $('btn-arm');
+  ctlBtn.disabled = !avail || (st.controller && !mine);
+  ctlBtn.textContent = mine ? 'Release control' : 'Take control';
+  ctlBtn.classList.toggle('mine', mine);
+  armBtn.textContent = op === 'arm' ? 'Arm …' : 'Disarm …';
+  armBtn.disabled = !avail || !mine;
+  armBtn.classList.toggle('gated', !avail);
+  let note;
+  if (!st) note = 'Arm with RC or QGroundControl.';
+  else if (!st.enabled) note = 'Console arming is off (commands.enabled). Arm with RC or QGC.';
+  else if (!st.fc_command) note = 'fc-command is not running. Arm with RC or QGC.';
+  else if (!st.fc_enabled) note = 'fc-command is not enabled. Arm with RC or QGC.';
+  else if (st.controller && !mine) note = `${st.controller.who} has control; this page is view-only.`;
+  else if (!mine) note = 'Take control to arm or disarm.';
+  else note = st.last ? `Last: ${st.last.text || st.last.error || ''}` : 'You have control. RC kill switch stays the emergency stop.';
+  $('cmd-note').textContent = note; $('cmd-note').title = note;
+}
+async function pollCmd() {
+  try { CMD.st = await ctl('command/status', null, 'GET'); } catch { CMD.st = null; }
+  renderCmd();
+}
+setInterval(pollCmd, 2000); pollCmd();
+$('btn-control').onclick = async () => {
+  const mine = CMD.st && CMD.st.controller && CMD.st.controller.mine;
+  try { const r = await ctl(mine ? 'control/release' : 'control/take'); if (r.ok === false) $('cmd-note').textContent = r.error; } catch (e) { $('cmd-note').textContent = e.message; }
+  if (mine) closeCmd();
+  pollCmd();
+};
+function closeCmd() {
+  clearTimeout(CMD.timer); cancelAnimationFrame(CMD.raf); CMD.prep = null;
+  $('cmd-panel').hidden = true; $('cmd-hold-fill').style.width = '0';
+}
+function showChecks(p) {
+  const ul = $('cmd-checks'); ul.textContent = '';
+  for (const c of p.checks || []) {
+    const li = document.createElement('li'); li.className = c.state;
+    const b = document.createElement('b'); b.textContent = c.name; li.append(b, document.createTextNode(c.text)); ul.appendChild(li);
+  }
+}
+$('btn-arm').onclick = async () => {
+  const op = cmdOp();
+  $('cmd-panel').hidden = false; $('cmd-title').textContent = op === 'arm' ? 'Arm PX4' : 'Disarm PX4';
+  $('cmd-result').textContent = 'Checking …'; $('cmd-result').className = 'note m0'; $('cmd-hold').disabled = true;
+  try {
+    const p = await ctl(`command/${op}/prepare`);
+    showChecks(p);
+    if (!p.ok) { $('cmd-result').textContent = 'Not possible now: fix the ✗ items and check again.'; $('cmd-result').className = 'note m0 bad'; return; }
+    CMD.prep = { ...p, at: performance.now() };
+    $('cmd-hold').disabled = false;
+    $('cmd-hold').textContent = `Hold ${p.hold_s} s to ${op}`;
+    $('cmd-result').textContent = `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
+    CMD.timer = setTimeout(() => { if (CMD.prep) { $('cmd-hold').disabled = true; $('cmd-result').textContent = 'Checks expired: press the button again.'; CMD.prep = null; } }, (p.valid_s - 0.5) * 1000);
+  } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }
+};
+$('cmd-cancel').onclick = closeCmd;
+function holdStart(ev) {
+  if (!CMD.prep || $('cmd-hold').disabled) return;
+  ev.preventDefault();
+  const p = CMD.prep, t0 = performance.now(), ms = p.hold_s * 1000;
+  const step = () => {
+    const f = Math.min(1, (performance.now() - t0) / ms);
+    $('cmd-hold-fill').style.width = `${f * 100}%`;
+    if (f < 1) { CMD.raf = requestAnimationFrame(step); return; }
+    holdDone(p);
+  };
+  CMD.holding = true; CMD.raf = requestAnimationFrame(step);
+}
+function holdStop() {
+  if (!CMD.holding) return;
+  CMD.holding = false; cancelAnimationFrame(CMD.raf); $('cmd-hold-fill').style.width = '0';
+}
+async function holdDone(p) {
+  CMD.holding = false; CMD.prep = null; clearTimeout(CMD.timer);
+  $('cmd-hold').disabled = true; $('cmd-result').textContent = `Sending ${p.op} … (waiting for PX4)`;
+  try {
+    const r = await ctl(`command/${p.op}/send`, { token: p.token });
+    $('cmd-result').textContent = r.ok ? r.text : (r.error || r.text || 'not done');
+    $('cmd-result').className = `note m0 ${r.ok ? 'good' : 'bad'}`;
+  } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }
+  $('cmd-hold-fill').style.width = '0'; pollCmd();
+}
+$('cmd-hold').addEventListener('pointerdown', holdStart);
+['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => $('cmd-hold').addEventListener(e, holdStop));
+$('cmd-hold').addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart(e); });
+$('cmd-hold').addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') holdStop(); });
