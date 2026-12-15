@@ -1,4 +1,4 @@
-"""Arm and disarm (ADR 0002, stage C1) and mission upload (ADR 0003, stage C2) from the console.
+"""Arm and disarm (ADR 0002, C1), mission upload (ADR 0003, C2), hold/return/land (ADR 0004, C3).
 
 The console never sends MAVLink itself: it asks fc-command (fc_router repo) over a local Unix
 socket, and fc-command checks again, sends once and answers with PX4's COMMAND_ACK.
@@ -21,7 +21,9 @@ import socket
 import threading
 import time
 
-OPS = ("arm", "disarm", "upload")
+OPS = ("arm", "disarm", "upload", "hold", "return", "land")
+# C3: op -> (PX4 main mode, sub mode, name); fc-command has the same table and decides
+MODES = {"hold": (4, 3, "Hold"), "return": (4, 5, "Return"), "land": (4, 6, "Land")}
 
 
 def fc_command(path: str, req: dict, timeout: float = 10.0) -> dict:
@@ -48,6 +50,7 @@ class CommandControl:
         self.hold_s = float(cfg.get("hold_s", 2.0))
         self.disarm_hold_s = float(cfg.get("disarm_hold_s", 1.0))
         self.upload_hold_s = float(cfg.get("upload_hold_s", 1.0))
+        self.mode_hold_s = float(cfg.get("mode_hold_s", 0.5))
         self.staged_mission = staged_mission       # () -> {"id", "name", "items", "simulated"} or None
         self.token_s = float(cfg.get("token_s", 10.0))
         self.control_timeout_s = float(cfg.get("control_timeout_s", 10.0))
@@ -116,9 +119,12 @@ class CommandControl:
                 "controller": c and {"who": c["who"], "since": c["since"], "mine": c["client"] == client},
                 "hold_s": self.hold_s, "disarm_hold_s": self.disarm_hold_s, "upload_hold_s": self.upload_hold_s,
                 "fc_missions": bool(fc and fc.get("missions")), "px4_mission": fc and fc.get("px4_mission"),
+                "fc_modes": bool(fc and fc.get("modes")), "mode_hold_s": self.mode_hold_s,
                 "last": self.last}
 
     def hold_for(self, op: str) -> float:
+        if op in MODES:
+            return self.mode_hold_s
         return {"arm": self.hold_s, "disarm": self.disarm_hold_s}.get(op, self.upload_hold_s)
 
     # -- checks ---------------------------------------------------------------------------------
@@ -143,6 +149,9 @@ class CommandControl:
         elif op == "upload":
             add("fc-command", "ok" if fc.get("missions") else "fail",
                 "running, mission upload enabled" if fc.get("missions") else "running, but started without --missions")
+        elif op in MODES:
+            add("fc-command", "ok" if fc.get("modes") else "fail",
+                "running, hold/return/land enabled" if fc.get("modes") else "running, but started without --modes")
         else:
             add("fc-command", "ok" if fc.get("enabled") else "fail",
                 "running, commands enabled" if fc.get("enabled") else "running, but started without --enable")
@@ -156,8 +165,22 @@ class CommandControl:
         add("PX4 link", "ok" if hb is not None and hb < 2 and v.get("link_ok") else "fail",
             f"heartbeat {hb:.1f} s ago" if hb is not None else "no heartbeat")
         landed = v.get("landed")
-        add("On the ground", "ok" if landed == "ON_GROUND" else "fail", str(landed or "unknown"))
         armed = bool(v.get("armed"))
+        if op in MODES:
+            main, sub, name = MODES[op]
+            add("Armed", "ok" if armed else "fail", f"armed, {str(landed or 'unknown').lower().replace('_', ' ')}"
+                if armed else "not armed (for a flying drone)")
+            cur = fc and fc.get("px4_mode")
+            add("Mode", "fail" if cur and tuple(cur) == (main, sub) else "ok",
+                f"already in {name}" if cur and tuple(cur) == (main, sub) else f"{v.get('mode') or 'unknown'} -> {name}")
+            rc = fc and (fc.get("vehicle") or {}).get("rc_ok")
+            add("RC transmitter", "ok" if rc else "warn",
+                "received: the pilot's mode switch wins" if rc else "not received (that is when these matter)")
+            loss = v.get("loss_pct")
+            if loss is not None:
+                add("FC loss", "ok" if loss < 2 else "warn", f"{loss:.2f} %")
+            return out
+        add("On the ground", "ok" if landed == "ON_GROUND" else "fail", str(landed or "unknown"))
         if op == "arm":
             add("Disarmed", "ok" if not armed else "fail", "disarmed" if not armed else "already armed")
             rc = fc and (fc.get("vehicle") or {}).get("rc_ok")
@@ -200,7 +223,9 @@ class CommandControl:
 
     def _seen(self, op: str = "") -> dict:
         v = self.vehicle.snapshot()
-        seen = {"armed": bool(v.get("armed")), "mode": v.get("mode"), "landed": v.get("landed")}
+        seen = {"armed": bool(v.get("armed")), "mode": v.get("mode")}
+        if op not in MODES:                         # in flight, landed changes with take-off: not bound
+            seen["landed"] = v.get("landed")
         if op == "upload":
             m = self.staged_mission()
             seen["mission"] = m and (m["id"], json.dumps(m["items"], sort_keys=True))
@@ -263,7 +288,11 @@ class CommandControl:
         except (OSError, ValueError) as e:
             r = {"ok": False, "refused": f"fc-command not reachable: {e}"}
         self._fc = (0.0, None)                      # its status changed: the next status asks again
-        if op == "upload":
+        if op in MODES:
+            name = MODES[op][2]
+            text = (f"{name}: PX4 accepted ({r.get('ack')}) and is in {r.get('mode')}" if r.get("ok")
+                    else f"{name} not done: {r.get('refused') or r.get('note') or r.get('ack') or 'no answer'}")
+        elif op == "upload":
             up = r.get("upload") or {}
             text = (f"mission {m['name']} uploaded to PX4 and read back the same ({r.get('count')} items, "
                     f"{up.get('seconds')} s)" if r.get("ok")

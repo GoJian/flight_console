@@ -799,6 +799,9 @@ function renderCmd() {
   armBtn.textContent = op === 'arm' ? 'Arm …' : 'Disarm …';
   armBtn.disabled = !avail || !mine;
   armBtn.classList.toggle('gated', !avail);
+  const modes = avail && st.fc_modes;
+  $('modebtns').hidden = !modes;
+  for (const b of document.querySelectorAll('[data-mode]')) b.disabled = !modes || !mine || !(S.v && S.v.armed);
   let note;
   if (!st) note = 'Arm with RC or QGroundControl.';
   else if (!st.enabled) note = 'Console arming is off (commands.enabled). Arm with RC or QGC.';
@@ -834,8 +837,10 @@ function showChecks(p) {
     const b = document.createElement('b'); b.textContent = c.name; li.append(b, document.createTextNode(c.text)); ul.appendChild(li);
   }
 }
-const CMD_TITLE = { arm: 'Arm PX4', disarm: 'Disarm PX4', upload: 'Upload the next flight\u2019s mission to PX4' };
-const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload' };
+const CMD_TITLE = { arm: 'Arm PX4', disarm: 'Disarm PX4', upload: 'Upload the next flight\u2019s mission to PX4',
+  hold: 'Hold: stop and hover here', return: 'Return: fly home and land', land: 'Land here' };
+const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload', hold: 'hold', return: 'return', land: 'land' };
+document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => openCmd(b.dataset.mode); });
 $('btn-arm').onclick = () => openCmd(cmdOp());
 async function openCmd(op) {
   closeCmd();
@@ -854,7 +859,9 @@ async function openCmd(op) {
     $('cmd-hold').textContent = `Hold ${p.hold_s} s to ${CMD_VERB[op]}`;
     $('cmd-result').textContent = op === 'upload'
       ? `Checks valid for ${p.valid_s} s. The mission replaces PX4's; it flies only when the pilot starts it.`
-      : `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
+      : ['hold', 'return', 'land'].includes(op)
+        ? `Checks valid for ${p.valid_s} s. The pilot's mode switch still wins.`
+        : `Checks valid for ${p.valid_s} s. Props off or the area clear? RC in hand?`;
     CMD.timer = setTimeout(() => { if (CMD.prep) { $('cmd-hold').disabled = true; $('cmd-result').textContent = 'Checks expired: press the button again.'; CMD.prep = null; } }, (p.valid_s - 0.5) * 1000);
   } catch (e) { $('cmd-result').textContent = e.message; $('cmd-result').className = 'note m0 bad'; }
 }

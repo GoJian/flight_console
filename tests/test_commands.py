@@ -20,19 +20,25 @@ class Clock:
 class FakeFc:
     """fc-command over its socket: status, and arm/disarm results."""
 
-    def __init__(self, enabled=True, rc=True, accept=True, missions=True, mission_problems=()):
+    def __init__(self, enabled=True, rc=True, accept=True, missions=True, mission_problems=(), modes=True,
+                 px4_mode=(4, 4)):
         self.enabled, self.rc, self.accept = enabled, rc, accept
         self.missions, self.mission_problems = missions, list(mission_problems)
         self.sent, self.checked = [], []
+        self.modes, self.px4_mode = modes, px4_mode
 
     def __call__(self, path, req, timeout=10.0):
         if req["op"] == "status":
             return {"ok": True, "enabled": self.enabled, "require_rc": True, "vehicle": {"rc_ok": self.rc},
-                    "missions": self.missions}
+                    "missions": self.missions, "modes": self.modes, "px4_mode": list(self.px4_mode)}
         if req["op"] == "check_mission":
             self.checked.append(req)
             return {"ok": not self.mission_problems, "problems": self.mission_problems}
         self.sent.append(req)
+        if req["op"] in ("hold", "return", "land"):
+            names = {"hold": "Hold (AUTO.LOITER)", "return": "Return (AUTO.RTL)", "land": "Land (AUTO.LAND)"}
+            return ({"ok": True, "ack": "MAV_RESULT_ACCEPTED", "mode": names[req["op"]]} if self.accept else
+                    {"ok": False, "ack": "MAV_RESULT_ACCEPTED", "note": "accepted, but PX4 did not report the mode within 3 s (the pilot may have switched)"})
         if req["op"] == "upload_mission":
             return ({"ok": True, "count": len(req["items"]), "upload": {"result": "MAV_MISSION_ACCEPTED", "seconds": 0.4},
                      "readback": "same"} if self.accept else
@@ -300,3 +306,67 @@ def test_read_back_mismatch_is_shown(cc):
     c.take(A, "1.2.3.4")
     r = upload(c, clock)
     assert not r["ok"] and "read back differs: item 3" in r["text"]
+
+
+# ---- hold / return / land (ADR 0004, stage C3) ------------------------------------------------------
+def flying(**kw):
+    return ready_vehicle(**{"armed": True, "landed": "IN_AIR", "mode": "MISSION", **kw})
+
+
+def mode_op(c, clock, op, client=A, who="1.2.3.4", hold=0.5):
+    p = c.prepare(op, client, who)
+    assert p["ok"], p
+    assert p["hold_s"] == 0.5
+    clock.t += hold
+    c._fc = (0.0, None)
+    return c.send(op, p["token"], client, who)
+
+
+@pytest.mark.parametrize("op", ["hold", "return", "land"])
+def test_modes_in_flight(cc, op):
+    c, clock, fc = cc(vehicle=flying())
+    c.take(A, "1.2.3.4")
+    r = mode_op(c, clock, op)
+    assert r["ok"] and "PX4 accepted" in r["text"] and fc.sent == [fc.sent[0]] and fc.sent[0]["op"] == op
+
+
+def test_modes_need_no_rc_and_no_battery_check(cc):
+    c, clock, fc = cc(vehicle=flying(bat_pct=5), fc=FakeFc(rc=False))
+    c.take(A, "1.2.3.4")
+    p = c.prepare("return", A, "1.2.3.4")
+    states = {x["name"]: x["state"] for x in p["checks"]}
+    assert p["ok"] and states["RC transmitter"] == "warn" and "Battery" not in states and "On the ground" not in states
+
+
+@pytest.mark.parametrize("kw, name", [
+    (dict(vehicle=ready_vehicle()), "Armed"),                                 # disarmed on the ground
+    (dict(vehicle=flying(), fc=FakeFc(modes=False)), "fc-command"),
+    (dict(vehicle=flying(), fc=FakeFc(px4_mode=(4, 3))), "Mode"),            # already in Hold
+])
+def test_hold_blocked(cc, kw, name):
+    c, clock, fc = cc(**kw)
+    c.take(A, "1.2.3.4")
+    p = c.prepare("hold", A, "1.2.3.4")
+    assert not p["ok"] and [x for x in p["checks"] if x["state"] == "fail"][0]["name"] == name and not fc.sent
+
+
+def test_landed_state_change_does_not_void_a_mode_token(cc):
+    v = flying(landed="TAKEOFF")
+    c, clock, fc = cc(vehicle=v)
+    c.take(A, "1.2.3.4")
+    p = c.prepare("hold", A, "1.2.3.4")
+    v.v["landed"] = "IN_AIR"
+    clock.t += 0.5
+    assert c.send("hold", p["token"], A, "1.2.3.4")["ok"]
+    p = c.prepare("land", A, "1.2.3.4")
+    v.v["mode"] = "RTL"                                                      # the mode changed: check again
+    clock.t += 0.5
+    r = c.send("land", p["token"], A, "1.2.3.4")
+    assert not r["ok"] and "state changed" in r["error"]
+
+
+def test_pilot_took_over_is_shown(cc):
+    c, clock, fc = cc(vehicle=flying(), fc=FakeFc(accept=False))
+    c.take(A, "1.2.3.4")
+    r = mode_op(c, clock, "land")
+    assert not r["ok"] and "pilot may have switched" in r["text"]

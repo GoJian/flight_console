@@ -640,3 +640,5 @@ a.btn { text-decoration: none; }
 .holdbar div { height: 100%; width: 0; background: var(--red); }
 #cmd-result.good { color: var(--green); } #cmd-result.bad { color: var(--red); }
 #btn-control.mine { border-color: var(--accent); color: var(--accent); }
+.modebtns { display: inline-flex; gap: 6px; } .modebtns[hidden] { display: none; }
+.btn.warnbtn { border-color: var(--warn, #c90); }

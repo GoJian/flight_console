@@ -9,13 +9,14 @@
   (ADR 0002, stage C1) is a request over a Unix socket to fc_router's fc-command, which owns the
   allow-list and the sending; it is off unless `commands.enabled` (set by fc_router's
   `install_service.sh --commands`, the bench gate). Mission upload (ADR 0003, C2) goes the same way:
-  fc-command checks the items, uploads and reads back. Never widen the console's ops beyond `OPS`.
+  fc-command checks the items, uploads and reads back. Hold/Return/Land (ADR 0004, C3) likewise.
+  Never widen the console's ops beyond `OPS`.
   Guard enforcement needs a decision record, SITL tests and sign-off before any code exists.
 - Run the other components as processes through their own CLIs and venvs; do not import them.
   Do not add files to session folders (their formats are flight_recorder's contract); console
   state goes in `~/Flight_Data/console/`.
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.
-- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload) runs the
+- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes) runs the
   console against the server's PX4 SITL through `fc-router sitl-stack` (starts and stops the
   shared simulator session).

@@ -157,5 +157,8 @@ no files to session folders.
   checks the items (take-off, waypoints, speed, land/return; 2–120 m; within 1.5 km), uploads only
   while disarmed on the ground and reads the mission back. The list then marks it "on PX4 ✓".
   Starting the mission stays with the pilot or QGroundControl.
+- **Hold / Return / Land (ADR 0004, stage C3): built, SITL tests pass, off on the vehicle.** In the
+  top bar while the drone is armed, for the page with control: checks, a 0.5 s hold, then PX4 Hold,
+  Return or Land through fc-command. RC is not required; the pilot's mode switch still wins.
 - Not yet: login (the page trusts the LAN and Tailscale; control is per page, not per person) and
   guard enforcement (its own decision record and sign-off).

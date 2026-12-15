@@ -62,6 +62,11 @@
           title="One page at a time may arm or disarm; the others are view-only">Take control</button>
         <button class="btn btn-sm gated" id="btn-arm" type="button" disabled
           title="Arm or disarm PX4 through fc-command (ADR 0002). Not available until commands are enabled on this drone.">Arm …</button>
+        <span class="modebtns" id="modebtns" hidden>
+          <button class="btn btn-sm" id="btn-hold" type="button" data-mode="hold" title="PX4 Hold (AUTO.LOITER): stop and hover here (ADR 0004)">Hold</button>
+          <button class="btn btn-sm" id="btn-return" type="button" data-mode="return" title="PX4 Return (AUTO.RTL): fly home and land">Return</button>
+          <button class="btn btn-sm warnbtn" id="btn-land" type="button" data-mode="land" title="PX4 Land (AUTO.LAND): land where it is">Land</button>
+        </span>
         <span class="note m0" id="cmd-note">Arm with RC or QGroundControl.</span>
       </div>
       <div class="cmdpanel" id="cmd-panel" hidden>
