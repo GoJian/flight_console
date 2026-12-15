@@ -1,6 +1,7 @@
 """The live map, read from its files (live_map ADR 0001/0002). The console starts nothing here and
-imports no ROS: live-map.service writes, the console reads. The one control is Reset map: restart
-the service (a fresh map, odometry from 0 again), refused while recording or armed.
+imports no ROS: live-map.service writes, the console reads. Its controls: Reset map (restart the
+service: a fresh map, odometry from 0 again) and Pause / Resume (stop / start it, to save compute;
+it starts again at boot), refused while recording or armed.
 
   <run_dir>/state.json   aeromosaix.live_map/1: sensors, tracking, map rate, problems
   <run_dir>/map.json     aeromosaix.live_map.map/1: hazards, landing spots, the way home, product
@@ -36,6 +37,31 @@ class LiveMap:
         self._view = (None, None)        # (mtime_ns, bytes)
         self.unit, self.reset_gap_s, self._run = unit, reset_gap_s, run
         self.last_reset = 0.0
+        self._svc = (0.0, None)          # (checked at, systemctl is-active)
+
+    def service(self) -> Optional[str]:
+        """systemd's state of the unit (active, inactive, activating, failed ...), checked every 2 s."""
+        now = time.time()
+        if now - self._svc[0] > 2.0:
+            try:
+                r = self._run(["systemctl", "is-active", self.unit], capture_output=True, text=True, timeout=5)
+                self._svc = (now, (r.stdout or "").strip() or None)
+            except (OSError, subprocess.SubprocessError):
+                self._svc = (now, None)
+        return self._svc[1]
+
+    def pause(self, on: bool, refusal: Optional[str] = None) -> dict:
+        """Pause (stop the service) or resume (start it). Nothing is lost: the saved map runs stay on
+        disk; resuming starts a fresh map. The unit stays enabled, so a reboot starts it again."""
+        if refusal:
+            raise RuntimeError(refusal)
+        verb = "stop" if on else "start"
+        r = self._run(["systemctl", verb, "--no-block", self.unit], capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            raise RuntimeError(f"could not {verb} {self.unit}: {(r.stderr or r.stdout).strip()[:200]}")
+        self._svc = (0.0, None)
+        self._view = (None, None)
+        return {"ok": True, "paused": on, "unit": self.unit}
 
     def reset(self, refusal: Optional[str] = None) -> dict:
         """Restart live-map.service: the map is cleared and odometry starts again at 0 where the drone

@@ -125,7 +125,7 @@ class Console:
                 "fc": dict(self.fc.status) if self.fc else None,
                 "router": router_status(),
                 "slam": self.slam.status(),
-                "live_map": self.live_map.status(),
+                "live_map": self.live_map.status(), "live_map_service": self.live_map.service(),
                 "mission": {k: st.get(k) for k in ("id", "name", "source", "summary", "route_ne", "waypoints", "cruiseSpeed")}
                 if st else None,
                 "sim_key": bool(self.missions.sim.key), "sim_url": self.missions.sim.url}
@@ -430,6 +430,18 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
         console.events.add("live map", f"map reset: live-map.service restarted (by {who(request)})", "info")
+        return r
+
+    @app.post("/api/live_map/pause")
+    def live_map_pause(request: Request, body: dict = Body(...)):
+        on = bool(body.get("paused"))
+        why = ("a recording is running: the camera is in use" if console.recorder.status()["recording"]
+               else "the drone is armed" if console.vehicle.v.get("armed") else None)
+        try:
+            r = console.live_map.pause(on, why)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        console.events.add("live map", f"live map {'paused' if on else 'resumed'} (by {who(request)})", "notice")
         return r
 
     @app.get("/api/live_map/view")

@@ -68,13 +68,15 @@ LockPersonality=yes
 WantedBy=multi-user.target
 EOF
 
-# Reset map (console live map panel): this user may restart live-map.service, and nothing else.
+# Reset map and Pause / Resume (console live map panel): this user may restart, stop and start
+# live-map.service, and nothing else (not enable/disable, no other unit).
 # polkit, not sudo: the service runs with NoNewPrivileges.
 sudo tee /etc/polkit-1/rules.d/50-flight-console-live-map.rules >/dev/null <<POLKIT
 // flight_console: Reset map restarts the live map (flight_console scripts/install_service.sh)
 polkit.addRule(function (action, subject) {
   if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "$USER" &&
-      action.lookup("unit") == "live-map.service" && action.lookup("verb") == "restart") {
+      action.lookup("unit") == "live-map.service" &&
+      ["restart", "stop", "start"].indexOf(action.lookup("verb")) >= 0) {
     return polkit.Result.YES;
   }
 });

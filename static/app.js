@@ -366,7 +366,7 @@ function renderStatus() {
   if (cam) setPreview(cam.preview_on);
   renderSensors();
   renderSlam(st.slam);
-  if (window.LiveMapPanel) window.LiveMapPanel.status(st.live_map);
+  if (window.LiveMapPanel) { window.LiveMapPanel.service(st.live_map_service); window.LiveMapPanel.status(st.live_map); }
   renderEvents();
   renderStaged(st.mission);
 }

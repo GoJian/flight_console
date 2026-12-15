@@ -226,6 +226,15 @@
     document.querySelectorAll('[data-lmview]').forEach((x) => x.classList.toggle('on', x === b));
     draw();
   }));
+  $('lm-pause').addEventListener('click', async () => {
+    const paused = V.service === 'inactive' || V.service === 'failed';
+    if (!paused && !confirm('Pause the live map? No 3D map, hazards or landing spots until you resume; resuming starts a fresh map.')) return;
+    try {
+      const r = await fetch('/api/live_map/pause', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                    body: JSON.stringify({ paused: !paused }) });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); alert(`Live map not ${paused ? 'resumed' : 'paused'}: ${e.detail || r.status}`); }
+    } catch (e) { alert('No answer from the drone'); }
+  });
   $('lm-reset').addEventListener('click', async () => {
     if (!confirm('Reset the live map? The map is cleared and odometry starts again at 0 here. The saved map stays on disk.')) return;
     try {
@@ -281,6 +290,15 @@
       if (V.live) { V.etag = null; fetchView(); } else { V.meta = null; V.n = 0; draw(); $('lm-odo').textContent = ''; }
       this.status(V.status);
     },
+    service(state) {               // systemd's state of live-map.service (app.js, with each status)
+      V.service = state || null;
+      const paused = state === 'inactive' || state === 'failed';
+      const b = $('lm-pause');
+      b.innerHTML = paused ? '&#x25B6;' : '&#x23F8;';
+      b.setAttribute('aria-label', paused ? 'Resume the live map' : 'Pause the live map');
+      b.classList.toggle('on', paused);
+      $('lm-reset').disabled = paused;
+    },
     status(lm) {
       V.status = lm || null;
       cards(V.status);
@@ -288,7 +306,9 @@
       if (!gl) { over.textContent = 'This browser has no WebGL: the 3D map cannot be shown.'; over.hidden = false; return; }
       let msg = '';
       if (!V.live) msg = lm ? 'Live Preview off: the live map keeps mapping; press Live Preview to see it' : 'Live map not running (live-map.service)';
-      else if (!lm) msg = 'Live map not running (live-map.service)';
+      else if (!lm) msg = V.service === 'inactive' ? 'Live map paused: press ▶ to resume (a fresh map)'
+                          : V.service === 'activating' || V.service === 'active' ? 'Live map starting …'
+                          : 'Live map not running (live-map.service)';
       else if (!lm.keeper) msg = 'Map keeper not running';
       else if (!lm.pose) msg = 'Waiting for a position from visual odometry …';
       over.textContent = msg; over.hidden = !msg;

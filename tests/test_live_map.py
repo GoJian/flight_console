@@ -115,3 +115,30 @@ def test_reset_restarts_only_the_live_map_and_refuses_when_busy(client):
     r = c.post("/api/live_map/reset")
     assert r.status_code == 409 and "Access denied" in r.json()["detail"]
     assert isinstance(target.live_map, LiveMap)
+
+
+def test_pause_and_resume_stop_and_start_only_the_live_map(tmp_path):
+    import subprocess
+    cfg = config.load(None, {"server": {"allowed_hosts": ["testserver"]},
+                             "paths": {"flight_data": str(tmp_path / "data"), "workspace": str(tmp_path / "ws")},
+                             "vsa_guard": {"autostart": False},
+                             "missions": {"sim_api_key_file": str(tmp_path / "key")},
+                             "live_map": {"run_dir": str(tmp_path / "run")}})
+    console = Console(cfg, with_camera=False, with_fc=False)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 3 if argv[1] == "is-active" else 0, "inactive\n", "")
+    console.live_map._run = run
+    with TestClient(create_app(console, manage_lifecycle=False)) as c:
+        assert c.post("/api/live_map/pause", json={"paused": True}).json()["paused"] is True
+        assert c.post("/api/live_map/pause", json={"paused": False}).json()["paused"] is False
+        assert [a for a in calls if a[1] != "is-active"] == [["systemctl", "stop", "--no-block", "live-map.service"],
+                                                             ["systemctl", "start", "--no-block", "live-map.service"]]
+        assert console.live_map.service() == "inactive"
+        console.vehicle.v["armed"] = True
+        r = c.post("/api/live_map/pause", json={"paused": True})
+        assert r.status_code == 409 and "armed" in r.json()["detail"]
+        texts = [e["text"] for e in console.events.since(0)]
+        assert any("live map paused" in x for x in texts) and any("live map resumed" in x for x in texts)
