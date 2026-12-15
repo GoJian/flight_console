@@ -410,7 +410,7 @@ setInterval(() => {
 // ones: notice and above, and every PX4 message; "all" adds the routine ones. Errors show in every tab.
 // Guard: one line per rule (broken now or not, how many times, last time) instead of every change.
 const EV = { tab: localStorage.getItem('evtab') || 'flight', all: localStorage.getItem('evall') === '1' };
-const evCh = (e) => e.ch || (e.source === 'guard' ? 'guard' : ['px4', 'fc', 'command'].includes(e.source) ? 'flight' : 'system');
+const evCh = (e) => e.ch || (e.source === 'guard' ? 'guard' : ['px4', 'fc', 'command', 'flight'].includes(e.source) ? 'flight' : 'system');
 const evNotable = (e) => e.level !== 'info' && e.level !== 'debug' || e.source === 'px4';
 const evSerious = (e) => e.level === 'error' || e.level === 'critical';
 function addEvents(list) {

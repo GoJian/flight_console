@@ -88,6 +88,7 @@ class FcLink(threading.Thread):
     def _loop(self, fd: int, read, parser) -> None:
         while not self.stop_event.is_set():
             r, _, _ = select.select([fd], [], [], 0.25)
+            self.vehicle.tick()
             if not r:
                 continue
             data = read()

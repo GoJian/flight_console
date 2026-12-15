@@ -1,7 +1,8 @@
 """The console's event log: one sequence for every component, so a reconnecting browser asks for
 "everything after N". Each event has a channel for the Events panel's tabs:
 
-  flight  PX4's messages, arm/disarm, the flight controller link, console commands to PX4
+  flight  PX4's messages, arm/disarm, the flight controller link, console commands to PX4, and the
+          console's own reading of the flight (vehicle.FlightWatch: modes, take-off, GPS, EKF, ...)
   guard   vsa_guard: rule violations and clears (many: a circular buffer, in memory and on disk)
   system  everything else: recorder, camera, live map, AeroSLAM, sessions, missions, the console
 
@@ -19,7 +20,7 @@ from pathlib import Path
 
 LEVELS = ("debug", "info", "notice", "warning", "error", "critical")
 CHANNELS = ("flight", "guard", "system")
-FLIGHT_SOURCES = {"px4", "fc", "command"}
+FLIGHT_SOURCES = {"px4", "fc", "command", "flight"}
 
 
 def channel(source: str) -> str:

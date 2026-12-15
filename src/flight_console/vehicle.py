@@ -17,6 +17,115 @@ SEVERITY = {0: "critical", 1: "critical", 2: "critical", 3: "error", 4: "warning
 SENSORS = {0x1: "gyro", 0x2: "accel", 0x4: "mag", 0x8: "baro", 0x20: "gps", 0x40: "flow",
            0x100: "vision", 0x200: "rangefinder", 0x8000: "motors", 0x10000: "rc",
            0x200000: "ahrs", 0x2000000: "battery", 0x10000000: "prearm"}
+MISSION_STATES = {2: "not started", 3: "running", 4: "paused", 5: "complete"}
+FAILSAFE_MODES = {"RTL", "LAND"}         # PX4 switches to these itself on a failsafe
+
+
+class Steady:
+    """A value reported only once it has held for hold_s (first value: no report)."""
+    def __init__(self, hold_s: float):
+        self.hold_s, self.value, self._cand, self._since, self.known = hold_s, None, None, 0.0, False
+
+    def update(self, value, t: float):
+        """(old, new) when a change has held long enough, else None."""
+        if not self.known:
+            self.value, self.known = value, True
+            return None
+        if value == self.value:
+            self._cand = None
+            return None
+        if self._cand != value or self._cand is None:
+            self._cand, self._since = value, t
+        if t - self._since >= self.hold_s:
+            old, self.value, self._cand = self.value, value, None
+            return old, value
+        return None
+
+
+class FlightWatch:
+    """The console's own flight events, read from PX4's stream (source "flight", the Flight tab):
+    mode changes, take-off and landing, mission running/paused/complete, GPS fix and estimator lost
+    or back, sensors unhealthy, battery low, PX4 in a critical state, heartbeat lost. Listen-only."""
+    def __init__(self, battery_warn: int = 30, battery_crit: int = 15, hb_timeout_s: float = 3.0):
+        self.out: list = []                    # (text, level), emitted by Vehicle outside its lock
+        self.mode = None
+        self.state = None
+        self.air = Steady(1.0)
+        self.gps = Steady(3.0)
+        self.ekf = Steady(3.0)
+        self.bad = Steady(3.0)
+        self.mission = None
+        self.bat_warn, self.bat_crit = battery_warn, battery_crit
+        self.bat_said: set = set()
+        self.hb_timeout_s, self.hb_lost_at = hb_timeout_s, None
+
+    def say(self, text: str, level: str = "notice") -> None:
+        self.out.append((text, level))
+
+    def heartbeat(self, v: dict, t: float) -> None:
+        if self.hb_lost_at is not None:
+            self.say(f"PX4 heartbeat back after {t - self.hb_lost_at:.0f} s without")
+            self.hb_lost_at = None
+        mode = v.get("mode")
+        if self.mode is not None and mode != self.mode:
+            fs = v.get("armed") and mode in FAILSAFE_MODES
+            self.say(f"mode {self.mode} → {mode}", "warning" if fs else "notice")
+        self.mode = mode
+        st = v.get("sys_status")
+        if self.state is not None and st != self.state:
+            if st in ("CRITICAL", "EMERGENCY"):
+                self.say(f"PX4 state {st}", "error")
+            elif self.state in ("CRITICAL", "EMERGENCY"):
+                self.say(f"PX4 state {self.state} → {st}")
+        self.state = st
+
+    def update(self, name: str, v: dict, t: float, m=None) -> None:
+        if name == "EXTENDED_SYS_STATE" and v.get("landed") in ("ON_GROUND", "IN_AIR", "TAKEOFF", "LANDING"):
+            ch = self.air.update(v["landed"] != "ON_GROUND", t)
+            if ch:
+                self.say("take-off" if ch[1] else "landed")
+        elif name == "GPS_RAW_INT":
+            ch = self.gps.update((v.get("gps_fix") or 0) >= 3, t)
+            if ch:
+                self.say(f"GPS fix {'back' if ch[1] else 'lost'} (fix type {v.get('gps_fix')}, {v.get('sats')} satellites)",
+                         "notice" if ch[1] else "warning")
+        elif name == "ESTIMATOR_STATUS":
+            ch = self.ekf.update(bool(v.get("ekf_ok")), t)
+            if ch:
+                self.say("estimator (EKF) healthy again" if ch[1] else "estimator (EKF) unhealthy",
+                         "notice" if ch[1] else "warning")
+        elif name == "SYS_STATUS":
+            ch = self.bad.update(frozenset(v.get("unhealthy") or ()), t)
+            if ch:
+                new, gone = sorted(ch[1] - ch[0]), sorted(ch[0] - ch[1])
+                if new:
+                    self.say("unhealthy: " + ", ".join(new), "warning")
+                if gone:
+                    self.say("healthy again: " + ", ".join(gone))
+            pct = v.get("bat_pct")
+            if pct is not None:
+                for lim, lvl in ((self.bat_crit, "error"), (self.bat_warn, "warning")):
+                    if pct <= lim and lim not in self.bat_said:
+                        self.bat_said |= {x for x in (self.bat_crit, self.bat_warn) if x >= lim}
+                        self.say(f"battery {pct} % (at or below {lim} %)", lvl)
+                        break
+                    if pct > lim + 5:
+                        self.bat_said.discard(lim)
+        elif name == "MISSION_CURRENT" and m is not None:
+            ms = getattr(m, "mission_state", 0)
+            if ms in MISSION_STATES:
+                if self.mission is not None and ms != self.mission:
+                    total = getattr(m, "total", None)
+                    self.say(f"mission {MISSION_STATES[ms]}" + (f" (item {m.seq + 1} of {total})"
+                             if ms in (3, 4) and total and total != 65535 else ""))
+                self.mission = ms
+
+    def tick(self, last_hb, t: float) -> None:
+        if last_hb and self.hb_lost_at is None and t - last_hb > self.hb_timeout_s:
+            self.hb_lost_at = last_hb           # the last one seen
+            self.say(f"no heartbeat from PX4 for {self.hb_timeout_s:.0f} s: the flight controller link is down", "error")
+
+
 # essential fields, sent even at the "critical" link level
 ESSENTIAL = ("mode", "armed", "landed", "alt", "bat_v", "bat_pct", "gs", "hb_age", "link_ok",
              "z_ok", "ekf_ok")
@@ -43,6 +152,7 @@ class Vehicle:
         self.arm_listeners: list = []
         self.flight_no = 0
         self.armed_since: float | None = None
+        self.watch = FlightWatch()
 
     # ---- ingest ---------------------------------------------------------------------------
     def feed(self, m, t: float) -> None:
@@ -56,11 +166,17 @@ class Vehicle:
                 self._rate_win.popleft()
             self._loss(m, name)
             arm_change = self._apply(m, name, t)
+            if name == "HEARTBEAT" and self.t.get("hb") == t:
+                self.watch.heartbeat(self.v, t)
+            else:
+                self.watch.update(name, self.v, t, m)
+            said, self.watch.out = self.watch.out, []
             if t - self._hist_last >= 1.0:
                 self._hist_last = t
                 v = self.v
                 self.history.append((round(t, 1), v.get("alt"), v.get("gs"), v.get("climb"),
                                      v.get("bat_v"), v.get("bat_a")))
+        self._say(said)
         if arm_change is not None:
             if self.events:
                 self.events.add("px4", "armed" if arm_change else "disarmed",
@@ -68,6 +184,19 @@ class Vehicle:
             # run listeners off this thread: starting a recording takes seconds (camera handover),
             # and this thread also forwards TELEM2 to the recorder and the guard
             threading.Thread(target=self._notify, args=(arm_change,), name="arm-listeners", daemon=True).start()
+
+    def _say(self, said: list) -> None:
+        if self.events:
+            for text, level in said:
+                self.events.add("flight", text, level)
+
+    def tick(self, t: float | None = None) -> None:
+        """Called by the link a few times a second, also when nothing arrives (heartbeat lost)."""
+        t = t or time.time()
+        with self._lock:
+            self.watch.tick(self.t.get("hb"), t)
+            said, self.watch.out = self.watch.out, []
+        self._say(said)
 
     def _notify(self, armed: bool) -> None:
         for cb in self.arm_listeners:
