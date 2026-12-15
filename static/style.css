@@ -315,6 +315,7 @@ select.mini { font: 12px inherit; font-family: inherit; color: var(--text); back
 .events .notice { color: var(--accent); }
 .evhead { flex-wrap: wrap; gap: 8px; align-items: center; } .evhead h2 { margin-right: auto; }
 .evtabs button { padding: 2px 8px; font-size: 12px; }
+.evhead .evclear { padding: 1px 7px; font-size: 11px; opacity: .75; }
 .evn { margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--orange); color: #111; font-size: 10px; font-weight: 700; }
 .evn:empty { display: none; }
 .events li.rule { grid-template-columns: 62px 1fr auto; }

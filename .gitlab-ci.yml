@@ -6,4 +6,4 @@ test:
   image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
   script:
     - uv sync --extra dev --frozen
-    - uv run pytest -m "not hardware" -q
+    - uv run pytest -m "not hardware and not sitl" -q   # sitl: needs fc_router and the server's PX4 SITL

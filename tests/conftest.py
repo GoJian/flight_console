@@ -62,3 +62,15 @@ def parse(packets: list[bytes]):
     for raw in packets:
         out += p.parse_buffer(raw) or []
     return out
+
+
+def pytest_collection_modifyitems(config, items):
+    """Simulator tests need fc_router beside this repository (and the server's PX4 SITL): skip them
+    where it is missing (CI), even when selected."""
+    from pathlib import Path
+    if (Path(__file__).resolve().parents[2] / "fc_router").is_dir():
+        return
+    skip = pytest.mark.skip(reason="sitl: fc_router is not beside flight_console here")
+    for it in items:
+        if "sitl" in it.keywords:
+            it.add_marker(skip)

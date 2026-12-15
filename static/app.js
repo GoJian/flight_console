@@ -208,7 +208,7 @@ function renderTick() {
   else if (!cam.live) over = 'Waiting for the camera …';
   else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
   $('cam-over').textContent = over; $('cam-over').hidden = !over;
-  $('cam-hz').textContent = cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
+  $('cam-hz').textContent = S.live && cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
 }
 
 // ---- Telemetry and Mission Progress: from mission_simulator telemetry.js and progress-panel.js
@@ -409,7 +409,9 @@ setInterval(() => {
 // Three channels (Flight / Guard / System, as events.py classifies them). By default only the notable
 // ones: notice and above, and every PX4 message; "all" adds the routine ones. Errors show in every tab.
 // Guard: one line per rule (broken now or not, how many times, last time) instead of every change.
-const EV = { tab: localStorage.getItem('evtab') || 'flight', all: localStorage.getItem('evall') === '1' };
+const EV = { tab: localStorage.getItem('evtab') || 'flight', all: localStorage.getItem('evall') === '1',
+             cleared: (() => { try { return JSON.parse(localStorage.getItem('evcleared') || '{}'); } catch (e) { return {}; } })() };
+const evKept = (e) => e.t > (EV.cleared[evCh(e)] || 0);     // Clear hides a tab's events up to then (this browser only)
 const evCh = (e) => e.ch || (e.source === 'guard' ? 'guard' : ['px4', 'fc', 'command', 'flight'].includes(e.source) ? 'flight' : 'system');
 const evNotable = (e) => e.level !== 'info' && e.level !== 'debug' || e.source === 'px4';
 const evSerious = (e) => e.level === 'error' || e.level === 'critical';
@@ -462,12 +464,12 @@ function renderEvents() {
       `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation, as in the Guard panel">`
       + `<span>${r.last ? hhmmss(r.last) : ''}</span><span>${r.on ? '● ' : ''}${esc(r.text)}</span>`
       + `<span class="num">${r.n}${r.on ? ' · now' : ''}</span></li>`).join('');
-    const other = S.guardEvents.filter((e) => !e.tag && evNotable(e)).concat(S.events.filter(serious));
+    const other = S.guardEvents.filter((e) => !e.tag && evNotable(e)).concat(S.events.filter(serious)).filter(evKept);
     html += other.sort((a, b) => b.seq - a.seq).slice(0, 100).map(evLine).join('');
   } else {
     const pool = EV.tab === 'guard' ? S.guardEvents : S.events.filter((e) => evCh(e) === EV.tab);
     const shown = pool.filter((e) => EV.all || evNotable(e)).concat(EV.tab === 'guard' ? S.events.filter(serious) : S.guardEvents.filter(serious).concat(S.events.filter(serious)));
-    html = shown.sort((a, b) => b.seq - a.seq).slice(0, 200).map(evLine).join('');
+    html = shown.filter(evKept).sort((a, b) => b.seq - a.seq).slice(0, 200).map(evLine).join('');
   }
   $('events').innerHTML = html || `<li class="empty">${EV.all ? 'Nothing yet.' : 'Nothing notable. Tick "all" for the routine events.'}</li>`;
 }
@@ -475,6 +477,11 @@ document.querySelectorAll('[data-evtab]').forEach((b) => b.addEventListener('cli
   EV.tab = b.dataset.evtab; try { localStorage.setItem('evtab', EV.tab); } catch (e) { /* private mode */ }
   renderEvents();
 }));
+$('ev-clear').addEventListener('click', () => {
+  EV.cleared[EV.tab] = Date.now() / 1000;
+  try { localStorage.setItem('evcleared', JSON.stringify(EV.cleared)); } catch (e) { /* private mode */ }
+  renderEvents();
+});
 $('ev-all').addEventListener('change', (e) => {
   EV.all = e.target.checked; try { localStorage.setItem('evall', EV.all ? '1' : '0'); } catch (x) { /* private mode */ }
   renderEvents();
