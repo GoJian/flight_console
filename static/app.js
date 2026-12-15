@@ -463,7 +463,7 @@ function renderEvents() {
   let html = '';
   if (EV.tab === 'guard' && !EV.all) {
     html = rules.sort((a, b) => (b.on - a.on) || (b.last - a.last)).map((r) =>
-      `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation in the guard's window (last 2 min), as in the Guard panel">`
+      `<li class="rule ${r.on ? 'on' : 'off'}" title="${esc(r.tag)}: last broken at the time on the left; the number counts samples in violation in the guard's short window (a few seconds), as in the Guard panel">`
       + `<span>${r.last ? hhmmss(r.last) : ''}</span><span>${r.on ? '● ' : ''}${esc(r.text)}</span>`
       + `<span class="num">${r.n}${r.on ? ' · now' : ''}</span></li>`).join('');
     const other = S.guardEvents.filter((e) => !e.tag && evNotable(e)).concat(S.events.filter(serious)).filter(evKept);
