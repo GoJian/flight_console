@@ -484,7 +484,7 @@ async function loadSessions() {
       <div class="acts">
         <button class="btn btn-sm" type="button" data-ses="${s.report ? 'report' : 'compare'}" data-name="${esc(s.name)}" ${s.report || (s.mavlink.length && !s.recording.length) ? '' : 'disabled'} title="${s.report ? 'Open the saved flight report' : 'Compare this flight with its mission and the simulator; saved on the drone'}">Flight report</button>
         <button class="btn btn-sm" type="button" data-ses="local" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="3D map with AeroSLAM here in the field: on the drone or the workstation (setting above)">Local</button>
-        <button class="btn btn-sm" type="button" data-ses="remote" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="Upload to slam.aeromosaix.cloud (public 3D map hosting) and process there">Remote</button>
+        <button class="btn btn-sm" type="button" data-ses="remote" data-name="${esc(s.name)}" ${s.camera.length && s.mavlink.length && !s.recording.length ? '' : 'disabled'} title="Publish on slam.aeromosaix.cloud (public 3D map hosting): the map made on the drone if there is one, else the recording (processed there)">Remote</button>
         <button class="btn btn-sm danger" type="button" data-ses="delete" data-name="${esc(s.name)}" data-bytes="${esc(s.bytes)}" ${s.recording.length ? 'disabled title="being recorded"' : 'title="Delete this session from the drone"'}>Delete</button>
       </div></div>`).join('') : '<span class="dim">No sessions yet.</span>';
   } catch (e) { /* shown as an event */ }

@@ -134,11 +134,20 @@ class Slam:
             env = clean_env()
             if kind == "drone":
                 env["PYTHON"] = str(self.python)
+                env["SESSION"], env["PLACE"] = session, "drone"
                 argv = ["nice", "-n", "10", "bash", str(self.root / "scripts" / "process_session.sh"),
                         str(path), name]
             else:
-                argv = ["nice", "-n", "5", str(self.python), str(self.root / "webapp" / "upload_client.py"),
-                        url, str(path), "--name", session, "--wait"]
+                pkg = self.root / "outputs" / name
+                if kind == "remote" and (pkg / "package.json").is_file():
+                    # processed on the drone: send the finished map, not the recording (ADR 0006)
+                    job["sends"] = "package"
+                    argv = ["nice", "-n", "5", str(self.python), str(self.root / "webapp" / "upload_client.py"),
+                            url, "--package", str(pkg), "--name", session, "--wait"]
+                else:
+                    job["sends"] = "recording"
+                    argv = ["nice", "-n", "5", str(self.python), str(self.root / "webapp" / "upload_client.py"),
+                            url, str(path), "--name", session, "--wait"]
             self.current = job
             self.jobs.appendleft(job)
             self.child = Child(f"aeroslam-{kind}", argv, env=env, cwd=str(self.root),

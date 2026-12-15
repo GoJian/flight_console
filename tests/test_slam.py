@@ -84,3 +84,14 @@ def test_bad_settings_are_refused(slam):
         sl.settings(local="cloud")
     with pytest.raises(ValueError):
         sl.submit("elsewhere", "s1")
+
+
+def test_remote_sends_the_drones_package_when_there_is_one(slam, tmp_path):
+    sl = slam()
+    j = run(sl, "remote")
+    assert j["sends"] == "recording" and "--package" not in j["message"]
+    out = tmp_path / "ws" / "aeroslam" / "outputs" / Slam.out_name("s1")
+    out.mkdir(parents=True)
+    (out / "package.json").write_text("{}")
+    j = run(sl, "remote")
+    assert j["sends"] == "package" and f"--package {out}" in j["message"]
