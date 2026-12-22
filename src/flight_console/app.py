@@ -35,7 +35,7 @@ from .system import System
 from .vehicle import Vehicle
 
 STATIC = REPO / "static"
-STREAMS = ("color", "depth", "infra1")
+STREAMS = ("color", "depth", "infra1", "r_color", "r_depth")   # r_: the live map's rear camera
 
 
 class Console:

@@ -30,10 +30,13 @@ from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import CameraInfo, Image
 
 NS = "/camera/camera"
+REAR = "/camera_rear/camera_rear"   # the live map's rear RealSense (live_slam_map, 2026-12-22)
 TOPICS = {"color": f"{NS}/color/image_raw", "depth": f"{NS}/depth/image_rect_raw",
-          "infra1": f"{NS}/infra1/image_rect_raw"}
+          "infra1": f"{NS}/infra1/image_rect_raw",
+          "r_color": f"{REAR}/color/image_raw", "r_depth": f"{REAR}/depth/image_rect_raw"}
 INFO = {"color": f"{NS}/color/camera_info", "depth": f"{NS}/depth/camera_info",
-        "infra1": f"{NS}/infra1/camera_info"}
+        "infra1": f"{NS}/infra1/camera_info",
+        "r_color": f"{REAR}/color/camera_info", "r_depth": f"{REAR}/depth/camera_info"}
 MAX_DGRAM = 65000
 
 
@@ -44,7 +47,7 @@ def to_bgr(stream: str, msg: Image, width: int) -> np.ndarray:
     buf = np.frombuffer(msg.data, dtype=np.uint8)
     out_w = min(width, w)
     size = (out_w, int(h * out_w / w))
-    if stream == "depth":
+    if stream in ("depth", "r_depth"):
         raw = buf.view(np.uint16).reshape(h, msg.step // 2)[:, :w]
         d = cv2.resize(raw, size, interpolation=cv2.INTER_NEAREST).astype(np.float32) * 0.001
         valid = d > 0

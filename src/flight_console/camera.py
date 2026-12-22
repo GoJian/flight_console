@@ -24,6 +24,7 @@ class Camera:
         self.port = int(c["bridge_port"])
         self.setup = list(c["ros_setup"])
         self.profile = c["preview_profile"]
+        self.serial = str(c.get("serial") or "")
         self.max_fps = float(c["preview_fps"])
         self.bridge: Child | None = None
         self.preview: Child | None = None
@@ -130,7 +131,8 @@ class Camera:
         p = self.profile
         cmd = ("ros2 launch realsense2_camera rs_launch.py camera_namespace:=camera camera_name:=camera "
                f"enable_color:=true enable_depth:=true enable_infra1:=true enable_infra2:=false "
-               f"rgb_camera.color_profile:={p} depth_module.depth_profile:={p} depth_module.infra_profile:={p}")
+               f"rgb_camera.color_profile:={p} depth_module.depth_profile:={p} depth_module.infra_profile:={p}"
+               + (f" serial_no:=\"'{self.serial}'\"" if self.serial.isalnum() else ""))   # quoted: else ROS reads a number
         self.preview = Child("preview-camera", ros_bash(self.setup, cmd), env=clean_env())
         self.preview.start()
 

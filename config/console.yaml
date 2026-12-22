@@ -27,6 +27,7 @@ camera:
   bridge_port: 14590
   preview_fps: 10               # upper bound; each browser gets what its link allows
   preview_profile: 640x360x15   # preview camera when nothing records (the recorder uses its own)
+  serial: "264022070305"        # the front D436 (a second RealSense, the rear, is connected)
   ros_setup: [/opt/ros/jazzy/setup.bash, ~/ros2_ws/install/setup.bash]
 aeroslam:
   python: ~/Flight_Autonomy/aeroslam/.venv/bin/python

@@ -135,6 +135,7 @@ document.addEventListener('click', async (e) => {
     finally { setTimeout(() => { b.disabled = false; }, 800); }
   }
   if (b.dataset.stream !== undefined) setStreams(b.dataset.stream ? [b.dataset.stream] : []);
+  if (b.dataset.side) setSide(b.dataset.side);
 });
 $('r-auto').onchange = (e) => cmd('recorder/auto', { enabled: e.target.checked });
 // Live Preview: one switch for the camera picture and the live 3D map on the page (shared by all pages,
@@ -161,8 +162,20 @@ function setStreams(list) {        // the stream chosen; it is shown only while 
   document.querySelectorAll('[data-stream]').forEach((x) => x.classList.toggle('on', (x.dataset.stream || '') === (list[0] || '')));
   applyStreams();
 }
+function setSide(side) {           // Front / Rear: the same stream buttons, on the other camera
+  S.side = side === 'rear' ? 'rear' : 'front';
+  try { localStorage.setItem('camside', S.side); } catch (e) { /* ignore */ }
+  document.querySelectorAll('[data-side]').forEach((x) => x.classList.toggle('on', x.dataset.side === S.side));
+  const ir = document.querySelector('[data-stream="infra1"]');
+  if (ir) { ir.disabled = S.side === 'rear'; ir.title = S.side === 'rear' ? 'The rear camera has no IR stream' : ''; }
+  applyStreams();
+}
+function sideStreams(list) {       // rear: r_color / r_depth (IR falls back to depth)
+  if (S.side !== 'rear') return list;
+  return [...new Set(list.map((s) => (s === 'color' ? 'r_color' : 'r_depth')))];
+}
 function applyStreams() {
-  const list = S.live ? (S.choice || []) : [];
+  const list = S.live ? sideStreams(S.choice || []) : [];
   if (JSON.stringify(list) === JSON.stringify(S.streams)) return renderSoon();
   S.streams = list;
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'video', streams: list }));
@@ -206,6 +219,9 @@ function renderTick() {
   else if (S.level === 'telemetry' || S.level === 'critical') over = `Video paused: the link is at "${S.level}", telemetry first.`;
   else if (!cam || !cam.bridge) over = 'Camera bridge not running (ROS 2)';
   else if (!cam.live) over = 'Waiting for the camera …';
+  else if (S.side === 'rear' && S.streams.every((s) => !(cam.hz || {})[s]))
+    over = S.streams.includes('r_color') ? 'The rear camera sends no colour (it streams depth only: live_map.yaml)'
+      : 'The rear camera is not streaming (live map: sensor camera_rear)';
   else if (S.lastFrame && Date.now() - S.lastFrame > 4000) over = 'Waiting for frames …';
   $('cam-over').textContent = over; $('cam-over').hidden = !over;
   $('cam-hz').textContent = S.live && cam && cam.live ? Object.entries(cam.hz || {}).filter(([, h]) => h > 0).map(([k, h]) => `${k} ${h} Hz`).join(' · ') + (cam.source ? ` (${cam.source})` : '') : '';
@@ -311,7 +327,8 @@ function renderSensors() {
   else setVal('x-cam', cam.live ? `${cam.source === 'preview' ? 'preview' : cam.source === 'live map' ? 'live map' : 'recording'}${cam.res && cam.res.depth ? ` · ${cam.res.depth}` : ''}`
     : cam.bridge ? 'idle' : 'bridge down', cam.live ? 'good' : '');
   const hzs = ['color', 'depth', 'infra1'].filter((k) => (cam && cam.hz || {})[k] !== undefined);
-  setVal('x-camhz', cam && cam.live ? hzs.map((k) => `${{ color: 'colour', depth: 'depth', infra1: 'IR' }[k]} ${Math.round(cam.hz[k] || 0)}`).join(' · ') + ' Hz' : '--');
+  const hzs2 = hzs.concat(['r_color', 'r_depth'].filter((k) => (cam && cam.hz || {})[k] !== undefined));
+  setVal('x-camhz', cam && cam.live ? hzs2.map((k) => `${{ color: 'colour', depth: 'depth', infra1: 'IR', r_color: 'rear colour', r_depth: 'rear depth' }[k]} ${Math.round(cam.hz[k] || 0)}`).join(' · ') + ' Hz' : '--');
   $('x-camhz').title = 'Frames per second. While nobody watches the camera only depth is counted (it costs CPU); the streams being watched are counted too.';
   setVal('x-imu', hz('HIGHRES_IMU') || hz('SCALED_IMU') || (Object.keys(r).length ? 'no IMU messages' : '--'), r.HIGHRES_IMU >= 40 ? 'good' : '');
   setVal('x-gps', v.gps_fix === undefined ? '--' : `fix ${v.gps_fix} · ${v.sats ?? 0} sats${v.eph ? ` · ${fmt(v.eph, 1)} m` : ''}`, v.gps_fix >= 3 ? 'good' : '');
@@ -759,6 +776,7 @@ $('mi-file').onchange = async (e) => {
 
 // ------------------------------------------------------------------ start
 try { setStreams(JSON.parse(localStorage.getItem('streams') || '["depth"]')); } catch (e) { setStreams(['depth']); }
+try { setSide(localStorage.getItem('camside') || 'front'); } catch (e) { setSide('front'); }
 Planner.init();
 $('c-full').onclick = () => { const w = document.querySelector('.camwrap'); if (document.fullscreenElement) document.exitFullscreen(); else if (w.requestFullscreen) w.requestFullscreen(); };
 connect();

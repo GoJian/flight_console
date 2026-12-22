@@ -57,6 +57,7 @@ DEFAULTS: dict = {
         "bridge_port": 14590,
         "preview_fps": 10,
         "preview_profile": "640x360x15",
+        "serial": "",                    # the front RealSense's serial ("" = any; name it when two are connected)
         "ros_setup": ["/opt/ros/jazzy/setup.bash", "~/ros2_ws/install/setup.bash"],
     },
     "live_map": {
