@@ -70,6 +70,14 @@ def test_takeoff_landing_and_mission_states():
                                         "mission complete", "landed"]
 
 
+def test_complete_without_a_mission_flown_is_not_said():
+    f = Feed()
+    cur = lambda st, seq=0: M.MAVLink_mission_current_message(seq, 8, st, 0)
+    f.send(cur(2)); f.send(cur(5))                    # PX4 at Land with no mission run (2026-12-17)
+    f.send(cur(3, 1)); f.send(cur(5, 7))              # a real mission afterwards still completes
+    assert [t for t, _ in f.said()] == ["mission running (item 2 of 8)", "mission complete"]
+
+
 def test_battery_sensors_and_heartbeat_loss():
     f = Feed()
     sys = lambda pct, bad=0: M.MAVLink_sys_status_message(0x20 | 0x4, 0x20 | 0x4, (0x20 | 0x4) & ~bad, 300, 15000, 100,

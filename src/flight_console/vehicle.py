@@ -114,7 +114,10 @@ class FlightWatch:
         elif name == "MISSION_CURRENT" and m is not None:
             ms = getattr(m, "mission_state", 0)
             if ms in MISSION_STATES:
-                if self.mission is not None and ms != self.mission:
+                # PX4 also reports "complete" when Land (or Return) starts with no mission flown
+                # (field session 2026-12-17: 2 -> 5 at Land): only running/paused -> complete is one.
+                spurious = ms == 5 and self.mission not in (3, 4)
+                if self.mission is not None and ms != self.mission and not spurious:
                     total = getattr(m, "total", None)
                     self.say(f"mission {MISSION_STATES[ms]}" + (f" (item {m.seq + 1} of {total})"
                              if ms in (3, 4) and total and total != 65535 else ""))
