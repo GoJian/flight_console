@@ -254,7 +254,7 @@
   // ---- cards -----------------------------------------------------------------------------------------
   const NAMES = { front: 'front', front_left: 'front-left', left: 'left', back_left: 'back-left', back: 'back',
                   back_right: 'back-right', right: 'right', front_right: 'front-right' };
-  const SENSOR_NAMES = { camera: 'front', camera_rear: 'rear', lidar: 'lidar' };   // live_map.yaml names
+  const SENSOR_NAMES = { camera: 'front', camera_down: 'down', camera_rear: 'rear', lidar: 'lidar' };   // live_map.yaml names
   function setVal(id, text, cls = '') {
     const el = $(id); el.textContent = text;
     el.className = `val ${el.classList.contains('num') ? 'num ' : ''}small ${cls}`;
