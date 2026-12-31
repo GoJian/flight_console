@@ -254,13 +254,14 @@
   // ---- cards -----------------------------------------------------------------------------------------
   const NAMES = { front: 'front', front_left: 'front-left', left: 'left', back_left: 'back-left', back: 'back',
                   back_right: 'back-right', right: 'right', front_right: 'front-right' };
+  const SENSOR_NAMES = { camera: 'front', camera_rear: 'rear', lidar: 'lidar' };   // live_map.yaml names
   function setVal(id, text, cls = '') {
     const el = $(id); el.textContent = text;
     el.className = `val ${el.classList.contains('num') ? 'num ' : ''}small ${cls}`;
   }
   function cards(lm) {
     if (!lm) {
-      for (const id of ['lm-near', 'lm-down', 'lm-sites', 'lm-prod']) setVal(id, '--');
+      for (const id of ['lm-near', 'lm-down', 'lm-sites', 'lm-prod', 'lm-sens']) setVal(id, '--');
       setVal('lm-track', 'not running');
       return;
     }
@@ -281,6 +282,15 @@
            : p.waiting ? 'starts when the drone moves' : `stopped: ${p.stopped || '?'}`,
            !p ? '' : p.writing ? 'good' : p.waiting ? '' : 'bad');
     $('lm-prod').title = p ? p.dir : '';
+    // sensors (state.json): name -> {type, hz, age_s}; quiet for 2 s or no rate = down
+    const sens = Object.entries(lm.sensors || {});
+    const label = (n, t) => SENSOR_NAMES[n] || (t === 'lidar' ? 'lidar' : n.replace(/_/g, ' '));
+    const down = sens.filter(([, v]) => !v || !v.hz || (v.age_s != null && v.age_s > 2));
+    setVal('lm-sens', sens.length ? sens.map(([n, v]) => `${label(n, v && v.type)} ${v && v.hz ? Math.round(v.hz) : 0}`).join(' · ') + ' Hz' : '--',
+           !sens.length ? '' : down.length ? 'bad' : 'good');
+    $('lm-sens').title = sens.map(([n, v]) => `${n} (${(v && v.type) || '?'}): ${v && v.hz ? v.hz.toFixed(1) : 0} Hz`
+      + (v && v.age_s != null ? `, last ${v.age_s.toFixed(1)} s ago` : '')).join('\n')
+      + (down.length ? `\nnot delivering: ${down.map(([n]) => n).join(', ')}` : '');
   }
 
   // Called by app.js with each status update (about once a second).
