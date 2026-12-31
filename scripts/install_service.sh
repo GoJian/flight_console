@@ -81,6 +81,19 @@ polkit.addRule(function (action, subject) {
   }
 });
 POLKIT
+# Restart / Power off (console header): this user may reboot and power off the computer through
+# logind, and nothing more (not with inhibitors overridden, no other action).
+sudo tee /etc/polkit-1/rules.d/50-flight-console-power.rules >/dev/null <<POLKIT
+// flight_console: Restart / Power off the drone computer (flight_console scripts/install_service.sh)
+polkit.addRule(function (action, subject) {
+  if (subject.user == "$USER" &&
+      ["org.freedesktop.login1.reboot", "org.freedesktop.login1.reboot-multiple-sessions",
+       "org.freedesktop.login1.power-off", "org.freedesktop.login1.power-off-multiple-sessions"
+      ].indexOf(action.id) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+POLKIT
 sudo systemctl daemon-reload
 sudo systemctl enable flight-console.socket flight-console.service
 sudo systemctl restart flight-console.socket flight-console.service

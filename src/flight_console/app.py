@@ -26,6 +26,7 @@ from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
 from .live_map import LiveMap
 from .missions import GEN_PARAMS, PATHS, Missions
+from .power import Power
 from .progress import MissionProgress
 from .proc import clean_env
 from .recorder_ctl import RecorderControl
@@ -60,6 +61,7 @@ class Console:
         self.guard_rules = GuardRules(cfg, self.events, is_armed=lambda: bool(self.vehicle.v.get("armed")))
         self.guard = Guard(cfg, self.events, rules=self.guard_rules)
         self.system = System(cfg)
+        self.power = Power()
         self.missions = Missions(cfg, self.events)
         self.slam = Slam(cfg, self.events, busy=lambda: self.recorder.status()["recording"]
                          or bool(self.vehicle.v.get("armed")))
@@ -442,6 +444,20 @@ def create_app(console: Console, manage_lifecycle: bool = True) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(409, str(e))
         console.events.add("live map", f"live map {'paused' if on else 'resumed'} (by {who(request)})", "notice")
+        return r
+
+    @app.post("/api/system/power")
+    def system_power(request: Request, body: dict = Body(...)):
+        action = str(body.get("action"))
+        why = ("a recording is running: stop it first" if console.recorder.status()["recording"]
+               else "the drone is armed" if console.vehicle.v.get("armed") else None)
+        try:
+            r = console.power.request(action, why)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except RuntimeError as e:
+            raise HTTPException(409, str(e))
+        console.events.add("system", f"drone computer: {action} requested (by {who(request)})", "warn")
         return r
 
     @app.get("/api/live_map/view")

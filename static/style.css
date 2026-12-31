@@ -682,3 +682,11 @@ a.btn { text-decoration: none; }
 .pilotready[hidden] { display: none; }
 .btn.warnbtn { border-color: var(--warn, #c90); }
 .camgrid .telem-card .val.small { white-space: normal; overflow-wrap: anywhere; }
+
+/* drone computer power menu (header) */
+.power { position: relative; }
+.power > summary { list-style: none; cursor: pointer; }
+.power > summary::-webkit-details-marker { display: none; }
+.power-menu { position: absolute; right: 0; top: 110%; z-index: 20; display: flex; gap: 6px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.power-menu .danger { color: #e5534b; }

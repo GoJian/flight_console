@@ -1046,3 +1046,18 @@ $('cmd-hold').addEventListener('pointerdown', holdStart);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => $('cmd-hold').addEventListener(e, holdStop));
 $('cmd-hold').addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart(e); });
 $('cmd-hold').addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') holdStop(); });
+
+// drone computer: restart / power off (refused by the server while recording or armed)
+document.querySelectorAll('[data-power]').forEach((b) => b.addEventListener('click', async () => {
+  const off = b.dataset.power === 'poweroff';
+  document.getElementById('power').open = false;
+  if (!confirm(off ? 'Power off the drone computer? Console, recorder, guard and live map stop; it stays off until its power is cycled. PX4 is not affected.'
+                   : 'Restart the drone computer? Console, recorder, guard and live map stop and come back in about a minute. PX4 is not affected.')) return;
+  try {
+    const r = await fetch('/api/system/power', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({ action: b.dataset.power }) });
+    const e = await r.json().catch(() => ({}));
+    alert(r.ok ? (off ? 'Powering off.' : 'Restarting: reload this page in about a minute.')
+               : `Not done: ${e.detail || r.status}`);
+  } catch (e) { alert('No answer from the drone'); }
+}));

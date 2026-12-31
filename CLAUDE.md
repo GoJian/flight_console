@@ -23,6 +23,9 @@
   while recording or armed, allowed by a polkit rule naming only that unit and those three verbs
   (install_service.sh). Never widen that rule further (no enable/disable, no other unit). While the live map runs it holds the
   camera: never start the preview camera then.
+- Restart / Power off the drone computer (header, owner request 2026-12-31): `systemctl reboot|poweroff`,
+  refused while recording or armed, allowed by a polkit rule naming only logind's reboot and power-off
+  actions (install_service.sh). Never widen it (no inhibitor override, no other action).
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.
 - Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes, test_sitl_start) runs the

@@ -142,3 +142,34 @@ def test_pause_and_resume_stop_and_start_only_the_live_map(tmp_path):
         assert r.status_code == 409 and "armed" in r.json()["detail"]
         texts = [e["text"] for e in console.events.since(0)]
         assert any("live map paused" in x for x in texts) and any("live map resumed" in x for x in texts)
+
+
+def test_power_restarts_or_powers_off_only_when_idle(client):
+    import subprocess, time
+    c, _ = client
+    target = next(cell.cell_contents for r in c.app.routes if getattr(r, "path", "") == "/api/system/power"
+                  for cell in r.endpoint.__closure__ if hasattr(cell.cell_contents, "power"))
+    calls = []
+    target.power._run = lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")
+    target.power.delay_s = 0.05
+    assert c.post("/api/system/power", json={"action": "halt"}).status_code == 400
+    target.vehicle.v["armed"] = True
+    r = c.post("/api/system/power", json={"action": "reboot"})
+    assert r.status_code == 409 and "armed" in r.json()["detail"] and calls == []
+    target.vehicle.v["armed"] = False
+    r = c.post("/api/system/power", json={"action": "reboot"})
+    assert r.status_code == 200
+    time.sleep(0.3)
+    assert calls == [["systemctl", "reboot", "--dry-run"], ["systemctl", "reboot"]]
+    r = c.post("/api/system/power", json={"action": "poweroff"})        # one at a time
+    assert r.status_code == 409 and "already" in r.json()["detail"]
+
+
+def test_power_reports_a_refused_check(client):
+    import subprocess
+    c, _ = client
+    target = next(cell.cell_contents for r in c.app.routes if getattr(r, "path", "") == "/api/system/power"
+                  for cell in r.endpoint.__closure__ if hasattr(cell.cell_contents, "power"))
+    target.power._run = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "Access denied")
+    r = c.post("/api/system/power", json={"action": "poweroff"})
+    assert r.status_code == 409 and "Access denied" in r.json()["detail"] and target.power.pending is None
