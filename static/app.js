@@ -238,6 +238,7 @@ function renderTelemetry(v) {
   $('t-gspeed').textContent = fmt(v.gs, 1);
   $('t-heading').textContent = fmt(v.hdg ?? v.yaw, 0);
   $('t-throttle').textContent = fmt(v.throttle, 0);
+  $('t-power').textContent = v.bat_v && v.bat_a !== null && v.bat_a !== undefined ? `${fmt(v.bat_v * v.bat_a, 0)} W` : '-- W';
   $('t-vz').textContent = v.climb === undefined || v.climb === null ? 'vert --'
     : `vert ${v.climb > 0.05 ? '+' : ''}${fmt(v.climb, 1)}`;
   const age = v.age || {}, L = v.landing || {};
