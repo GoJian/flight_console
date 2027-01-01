@@ -366,9 +366,11 @@ function renderStatus() {
   if (rec) {
     const on = rec.recording;
     badge('b-rec', on ? 'REC' : 'REC OFF', on ? 'rec' : 'idle');
-    for (const k of ['camera', 'mavlink']) {
+    for (const k of ['camera', 'mavlink', 'lidar']) {
       const r = rec.kinds[k]; const el = $(`r-${k}`);
-      const name = k === 'camera' ? 'camera' : 'MAVLink';
+      if (!r || !el) continue;
+      if (k === 'lidar') el.hidden = !r.running && !r.error && !r.file;
+      const name = k === 'mavlink' ? 'MAVLink' : k;
       el.textContent = `${name} ${r.running ? r.state : (r.error ? 'failed' : r.state)}`;
       el.className = `recstat ${r.state === 'recording' ? 'on' : ''} ${r.error && !r.running ? 'err' : ''}`;
       el.title = [r.file, r.error || r.result, ...(r.tail || [])].filter(Boolean).join('\n');
@@ -594,7 +596,7 @@ async function loadSessions() {
     $('ses-more').hidden = list.length <= sesLimit; list.length = Math.min(list.length, sesLimit);
     $('ses-list').innerHTML = list.length ? list.map((s) => `
       <div class="item"><div class="row spread"><span class="t">${esc(s.name)}</span><span class="dim">${bytes(s.bytes)}${s.recording.length ? ' · <b class="error">recording</b>' : ''}</span></div>
-      <span class="dim">${s.camera.length || s.mavlink.length ? `${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}`
+      <span class="dim">${s.camera.length || s.mavlink.length ? `${s.camera.length ? 'camera' : 'no camera'} · ${s.mavlink.length ? 'MAVLink' : 'no MAVLink'}${(s.lidar || []).length ? ' · lidar' : ''}`
         : s.other ? 'older recording format (not read here)' : 'empty folder'}</span>
       ${sesJobs(s.name) ? `<div class="sesjobs">${sesJobs(s.name)}</div>` : ''}
       <div class="acts">
@@ -614,7 +616,7 @@ document.addEventListener('click', async (e) => {
   const name = b.dataset.name, act = b.dataset.ses;
   if (act === 'delete') {
     const size = bytes(Number(b.dataset.bytes) || 0);
-    if (!confirm(`Delete session ${name} (${size}) from the drone?\n\nIts camera and MAVLink recordings and its flight report are removed for good. This cannot be undone.`)) return;
+    if (!confirm(`Delete session ${name} (${size}) from the drone?\n\nIts recordings (camera, MAVLink, lidar) and its flight report are removed for good. This cannot be undone.`)) return;
     b.disabled = true;
     try { await cmd(`sessions/${encodeURIComponent(name)}/delete`, { expect_bytes: Number(b.dataset.bytes) }); toast(`Session ${name} deleted (${size}).`); }
     catch (err) { b.disabled = false; } finally { loadSessions(); }

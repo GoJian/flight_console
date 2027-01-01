@@ -48,6 +48,7 @@ DEFAULTS: dict = {
     "recorder": {
         "auto_record_on_arm": True,
         "stop_after_disarm_s": 10,
+        "lidar": "auto",            # record the live map's lidar + IMU with the camera (flight_recorder ADR 0005) | off
     },
     "vsa_guard": {
         "autostart": True,

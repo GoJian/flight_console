@@ -80,6 +80,74 @@ def test_each_recording_gets_its_own_session(cfg):
     assert a != b and a.parent == b.parent == cfg.flight_data / "sessions"
 
 
+
+class _FakeChild:
+    made = []
+
+    def __init__(self, name, argv, env=None, on_line=None, on_exit=None):
+        self.argv, self.on_line, self.on_exit, self.running, self.started = argv, on_line, on_exit, False, None
+        self.tail, self.stopped = [], False
+        _FakeChild.made.append(self)
+
+    def start(self):
+        self.running = True
+
+    def stop(self, timeout=0):
+        self.stopped, self.running = True, False
+
+
+class _Events:
+    def __init__(self):
+        self.items = []
+
+    def add(self, *a):
+        self.items.append(a)
+
+
+def test_the_lidar_is_recorded_with_the_camera(cfg, monkeypatch):
+    """flight_recorder ADR 0005: with the camera when the live map has a lidar; never alone."""
+    import flight_console.recorder_ctl as R
+    monkeypatch.setattr(R, "Child", _FakeChild)
+    has = {"lidar": True}
+    rc = RecorderControl(cfg, _Events(), has_lidar=lambda: has["lidar"])
+    _FakeChild.made = []
+    rc.start(["mavlink"])
+    assert [c.argv[1] for c in _FakeChild.made] == ["mavlink"]
+    rc.start(["camera", "mavlink"])
+    assert [c.argv[1] for c in _FakeChild.made] == ["mavlink", "camera", "lidar"]
+    assert len({c.argv[0] for c in _FakeChild.made}) == 1          # flight-recorder, its own process each
+    rc._line("lidar", "12:00:01 [lidar] lidar at 10.0 Hz, recording to lidar_20270101_120001/")
+    st = rc.status()
+    assert st["kinds"]["lidar"]["state"] == "recording" and st["kinds"]["lidar"]["file"] == "lidar_20270101_120001"
+    rc._line("camera", "12:00:01 [camera] RealSense D436 S/N 264022070305: recording from the live map "
+                       "(/live_map) to realsense_20270101_120001/")
+    assert rc.status()["kinds"]["camera"]["state"] == "recording"
+    assert rc.status()["kinds"]["camera"]["file"] == "realsense_20270101_120001"
+    rc.stop(["camera", "mavlink"])
+    time.sleep(0.2)
+    assert all(c.stopped for c in _FakeChild.made)
+
+    _FakeChild.made, has["lidar"] = [], False        # no lidar publishing: camera and MAVLink only
+    rc2 = RecorderControl(cfg, _Events(), has_lidar=lambda: has["lidar"])
+    rc2.on_arm(True)
+    assert [c.argv[1] for c in _FakeChild.made] == ["mavlink", "camera"]
+
+    cfg["recorder"]["lidar"] = "off"
+    _FakeChild.made, has["lidar"] = [], True
+    RecorderControl(cfg, _Events(), has_lidar=lambda: True).start(["camera"])
+    assert [c.argv[1] for c in _FakeChild.made] == ["camera"]
+
+
+def test_sessions_list_the_lidar(cfg):
+    from flight_console.sessions import describe
+    s = cfg.flight_data / "sessions" / "2027-01-01_120000"
+    (s / "lidar_20270101_120001").mkdir(parents=True)
+    (s / "realsense_20270101_120001").mkdir()
+    d = describe(s)
+    assert d["lidar"] == ["lidar_20270101_120001"] and d["camera"] == ["realsense_20270101_120001"]
+    assert d["other"] == 0
+
+
 # ---- browser security ---------------------------------------------------------------------------------
 from flight_console.app import host_ok, origin_ok  # noqa: E402
 

@@ -1,7 +1,8 @@
-"""Runs flight_recorder's camera and MAVLink recorders as two independent processes
+"""Runs flight_recorder's camera, MAVLink and lidar recorders as independent processes
 (flight_recorder ADR 0003: they join one session). The MAVLink recorder reads the console's UDP
-copy of TELEM2 (ADR 0001 §2). Optional auto-record: start both when PX4 arms, stop both a set
-time after it disarms."""
+copy of TELEM2 (ADR 0001 §2). The lidar (flight_recorder ADR 0005) goes with the camera: started
+and stopped with it when the live map has a lidar publishing (`recorder.lidar: auto`, or `off`).
+Optional auto-record: start them when PX4 arms, stop them a set time after it disarms."""
 from __future__ import annotations
 
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from .proc import Child, clean_env
 
-KINDS = ("mavlink", "camera")     # MAVLink first: it starts in a second, the camera needs several
+KINDS = ("mavlink", "camera", "lidar")   # MAVLink first: it starts in a second, the camera needs several
 
 
 def dir_size(path: Path) -> int:
@@ -31,8 +32,9 @@ def dir_size(path: Path) -> int:
 
 
 class RecorderControl:
-    def __init__(self, cfg, events, camera=None):
-        self.cfg, self.events, self.camera = cfg, events, camera
+    def __init__(self, cfg, events, camera=None, has_lidar=lambda: False):
+        self.cfg, self.events, self.camera, self.has_lidar = cfg, events, camera, has_lidar
+        self.lidar = str(cfg["recorder"].get("lidar", "auto"))
         self.exe = str(cfg.workspace / "flight_recorder" / ".venv" / "bin" / "flight-recorder")
         self.udp_port = int(cfg["fc"]["forward"]["recorder"])
         self.auto = bool(cfg["recorder"]["auto_record_on_arm"])
@@ -61,7 +63,15 @@ class RecorderControl:
                 return path
             t += 1
 
+    def _with_lidar(self, kinds) -> list:
+        """The lidar goes with the camera (ADR 0005), when the live map has one publishing."""
+        kinds = [k for k in kinds if k != "lidar"]
+        if "camera" in kinds and self.lidar == "auto" and self.has_lidar():
+            kinds.append("lidar")
+        return kinds
+
     def start(self, kinds=KINDS, auto: bool = False, who: str = "") -> dict:
+        kinds = self._with_lidar(kinds)
         kinds = [k for k in KINDS if k in kinds]
         started = []
         with self._lock:
@@ -91,7 +101,7 @@ class RecorderControl:
         return self.status()
 
     def stop(self, kinds=KINDS, who: str = "") -> dict:
-        kinds = [k for k in kinds if k in KINDS]
+        kinds = [k for k in kinds if k in KINDS] + (["lidar"] if "camera" in kinds else [])
         stopping = [k for k in kinds if self.children.get(k) and self.children[k].running]
         for k in stopping:
             self.state[k]["state"] = "stopping"
@@ -138,15 +148,18 @@ class RecorderControl:
         body = re.sub(r"^\d\d:\d\d:\d\d ", "", line)
         if body.startswith("session "):
             st["session"] = body.split(" ", 2)[1]
-        elif kind == "camera" and "recording through ROS 2 to" in body:
+        elif kind == "camera" and re.search(r"recording (through ROS 2|from the live map \(\S+\)) to ", body):
             st["state"], st["file"] = "recording", body.rsplit(" ", 1)[-1].rstrip("/")
             self.events.add("recorder", "camera recording", "info")
+        elif kind == "lidar" and "recording to" in body:
+            st["state"], st["file"] = "recording", body.rsplit(" ", 1)[-1].rstrip("/")
+            self.events.add("recorder", "lidar recording", "info")
         elif kind == "mavlink" and "logging to" in body:
             st["state"], st["file"] = "recording", body.rsplit(" ", 1)[-1]
             self.events.add("recorder", "MAVLink recording", "info")
         elif kind == "mavlink" and "still waiting for a HEARTBEAT" in body:
             st["state"] = "waiting"
-        elif body.startswith(("camera: ", "mavlink: ")) and "->" in body:
+        elif body.startswith(("camera: ", "mavlink: ", "lidar: ")) and "->" in body:
             st["result"] = body
         elif re.search(r"error|failed|did not come up|stopped before|exited early|another .* recorder", body, re.I):
             st["error"] = body
@@ -175,6 +188,7 @@ class RecorderControl:
             if st["running"] and st["session"]:
                 session = st["session"]
         out["session"] = session or self.state["camera"]["session"] or self.state["mavlink"]["session"]
+        out["lidar"] = self.lidar
         now = time.time()
         if session and now - self._size["t"] > 2.0:
             size = dir_size(Path(session))

@@ -197,13 +197,14 @@
         </div>
       </div>
       <div class="recbar" role="group" aria-label="Recorder">
-        <select id="r-kind" aria-label="What to record" title="What Record starts">
+        <select id="r-kind" aria-label="What to record" title="What Record starts. The lidar is recorded with the camera when the live map has one.">
           <option value="both">Camera + MAVLink</option><option value="camera">Camera only</option><option value="mavlink">MAVLink only</option>
         </select>
         <button class="btn btn-sm btn-start" data-rec="start" data-kind="sel" type="button" title="Start recording into a new session folder">&#9679; Record</button>
         <button class="btn btn-sm" data-rec="stop" data-kind="both" type="button" title="Stop every recorder">&#9632; Stop</button>
         <span class="recstat" id="r-camera" title="">camera idle</span>
         <span class="recstat" id="r-mavlink" title="">MAVLink idle</span>
+        <span class="recstat" id="r-lidar" title="" hidden>lidar idle</span>
         <span class="small dim" id="r-session"></span>
         <span class="small dim num" id="r-size"></span>
         <span class="small dim num" id="r-disk" title="Recording time left on the disk"></span>

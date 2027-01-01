@@ -62,7 +62,7 @@ class Console:
         self.live_map = LiveMap(lm["run_dir"], unit=lm.get("unit", "live-map.service"),
                                 reset_gap_s=lm.get("reset_gap_s", 30))
         self.camera = Camera(cfg, self.events, live_map=self.live_map.running) if with_camera else None
-        self.recorder = RecorderControl(cfg, self.events, self.camera)
+        self.recorder = RecorderControl(cfg, self.events, self.camera, has_lidar=self._lidar_publishing)
         self.guard_rules = GuardRules(cfg, self.events, is_armed=lambda: bool(self.vehicle.v.get("armed")))
         self.guard = Guard(cfg, self.events, rules=self.guard_rules)
         self.system = System(cfg)
@@ -133,6 +133,12 @@ class Console:
             env = (st or {}).get("environment")
             self._env = (time.time(), env)
         return env
+
+    def _lidar_publishing(self) -> bool:
+        """The live map runs with a lidar publishing (state.json sensors), so it can be recorded."""
+        st = self.live_map.state() if getattr(self, "live_map", None) else None
+        return any(isinstance(s, dict) and s.get("type") == "lidar" and (s.get("hz") or 0) > 0
+                   for s in ((st or {}).get("sensors") or {}).values())
 
     def status(self) -> dict:
         st = self.missions.staged()

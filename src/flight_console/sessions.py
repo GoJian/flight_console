@@ -15,14 +15,16 @@ def describe(path: Path, sizes: bool = True) -> dict:
     files = sorted(p.name for p in path.iterdir() if not p.name.startswith("."))
     camera = [f for f in files if f.startswith("realsense_")]
     mav = [f for f in files if f.startswith("mavlink_log_")]
+    lidar = [f for f in files if f.startswith("lidar_")]       # flight_recorder ADR 0005
     manifest = {}
     try:
         manifest = json.loads((path / "manifest.json").read_text())
     except (OSError, ValueError):
         pass
     live = [p.name[len(".recording-"):-len(".lock")] for p in path.glob(".recording-*.lock")]
-    other = [f for f in files if f not in camera and f not in mav and f != "manifest.json"]
-    return {"name": path.name, "path": str(path), "camera": camera, "mavlink": mav, "other": len(other),
+    other = [f for f in files if f not in camera and f not in mav and f not in lidar and f != "manifest.json"]
+    return {"name": path.name, "path": str(path), "camera": camera, "mavlink": mav, "lidar": lidar,
+            "other": len(other),
             "started": manifest.get("started"), "ended": manifest.get("ended"),
             "bytes": dir_size(path) if sizes else None, "recording": live}
 
