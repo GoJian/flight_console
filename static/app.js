@@ -282,8 +282,10 @@ function renderTelemetry(v) {
   $('t-ekf').title = v.ekf_ok ? (v.ekf_pos ? 'Estimator healthy, with a position solution' : 'Estimator healthy for attitude only (no position solution)') : '';
   setVal('t-hb', v.hb_age === null || v.hb_age === undefined ? '--' : `${fmt(v.hb_age, 1)} s ago`, v.link_ok ? '' : 'bad');
   setVal('t-loss', v.loss_pct === null || v.loss_pct === undefined ? '--' : `${fmt(v.loss_pct, 2)} %`, v.loss_pct > 2 ? 'warnv' : '');
-  const landed = (v.landed || '').replace('_', ' ').toLowerCase();
-  setVal('t-flight', `${v.flight_no ? `#${v.flight_no}` : 'none yet'}${landed ? ` · ${landed}` : ''}`);
+  const landed = ({ ON_GROUND: 'ground', IN_AIR: 'air', TAKEOFF: 'takeoff', LANDING: 'landing' })[v.landed]
+    ?? (v.landed || '').replace('_', ' ').toLowerCase();
+  setVal('t-flight', `${v.flight_no ? `#${v.flight_no}` : '–'}${landed ? ` · ${landed}` : ''}`);
+  $('t-flight').title = `${v.flight_no ? `Flight #${v.flight_no}` : 'No flight yet'}${v.landed ? `; PX4: ${v.landed.replace('_', ' ').toLowerCase()}` : ''}`;
   const Ld = v.landing || {};
   $('t-env').textContent = Ld.environment ? Ld.environment : Ld.profile ? `lidar ? · ${Ld.profile}` : '--';
   $('t-env').title = Ld.environment ? `The live map's lidar says ${Ld.environment}; landing monitor profile: ${Ld.profile || '--'}`
