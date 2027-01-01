@@ -358,13 +358,18 @@ function renderSensors() {
   setVal('x-range', v.range !== undefined && v.range !== null ? fmt(v.range, 2, ' m') : (r.DISTANCE_SENSOR ? 'no downward sensor' : 'none reporting'));
 }
 
+const CMD_HELP = 'Cmd link: can the console\'s buttons (Arm, Hold, Return, Land, Start mission) reach PX4? fc_router watches '
+  + 'its send path to TELEM2: ok = flowing, TX STUCK = a press would not arrive, direct = no router, the console only listens.\n';
+function setCmd(text, cls, title) {
+  $('t-cmd').textContent = text; $('t-cmd').className = cls; $('t-cmd-wrap').title = CMD_HELP + title;
+}
 function renderCmdLink(r) {
-  if (!r) { setVal('t-cmd', 'direct'); $('t-cmd').title = 'No router: the console reads TELEM2 itself; nothing can command PX4 from this computer.'; return; }
+  if (!r) { setCmd('direct', '', 'No router: the console reads TELEM2 itself; nothing can command PX4 from this computer.'); return; }
   const stale = !r.fresh, st = r.state;
   const text = stale ? 'router ?' : st === 'tx_stuck' ? 'TX STUCK' : st === 'running' ? (r.stalls ? `ok (${r.stalls} stall${r.stalls > 1 ? 's' : ''})` : 'ok') : st;
-  setVal('t-cmd', text, stale || st === 'tx_stuck' ? 'bad' : (st !== 'running' || r.stalls) ? 'warnv' : '');
-  $('t-cmd').title = st === 'tx_stuck' ? 'The UART to PX4 stopped transmitting: commands from QGroundControl over Tailscale do NOT reach PX4. Telemetry still arrives. Use the SiK radio or RC.'
-    : `fc_router ${st}; ${r.stalls || 0} TX stalls since start; ${r.outq ?? '?'} bytes queued`;
+  setCmd(text, stale || st === 'tx_stuck' ? 'bad' : (st !== 'running' || r.stalls) ? 'warnv' : 'good',
+    st === 'tx_stuck' ? 'The UART to PX4 stopped transmitting: commands from QGroundControl over Tailscale do NOT reach PX4. Telemetry still arrives. Use the SiK radio or RC.'
+      : `fc_router ${st}; ${r.stalls || 0} TX stalls since start; ${r.outq ?? '?'} bytes queued`);
 }
 
 function renderStatus() {

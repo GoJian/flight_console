@@ -36,7 +36,7 @@
   <!-- ============================================================ left: flight, guard, recorder -->
   <div class="col-left">
     <section class="panel" aria-labelledby="h-flight">
-      <div class="panel-header-row"><h2 id="h-flight">Telemetry</h2><span class="badge" id="fl-age"></span></div>
+      <div class="panel-header-row"><h2 id="h-flight">Telemetry</h2><span class="badge" id="fl-age"></span><span class="cmdlink" id="t-cmd-wrap" title="">Cmd <b id="t-cmd">--</b></span></div>
       <!-- the simulator's Telemetry panel (mission_simulator index.html), with PX4's real values -->
       <div class="telem-grid tl" id="flight-grid">
         <div class="telem-card"><label>Mode</label><span id="t-mode" class="val">--</span></div>
@@ -56,7 +56,6 @@
         <div class="telem-card"><label title="Last HEARTBEAT from PX4">Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
         <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
         <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
-        <div class="telem-card"><label title="Can the console's buttons (Arm, Hold, Return, Land, Start mission) reach PX4? fc_router watches its send path to TELEM2: ok = flowing, stalled = stuck (a press would not arrive), direct = no router, the console only listens.">Cmd link</label><span id="t-cmd" class="val small">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt armrow">

@@ -102,6 +102,9 @@ header#top-bar {
 .status-badge.starting { background: rgba(251, 191, 36, 0.15); color: var(--orange); }
 .status-badge.idle { background: var(--accent-glow); color: var(--accent); }
 .badge { font-size: 12px; color: var(--text-dim); margin-left: auto; }
+.cmdlink { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.cmdlink b { font-weight: 600; color: var(--text); }
+.cmdlink b.good { color: var(--green); } .cmdlink b.warnv { color: var(--orange); } .cmdlink b.bad { color: var(--red); }
 
 /* ------------------------------------------------------------------ layout: flat panels on 1px gaps */
 main#app {
