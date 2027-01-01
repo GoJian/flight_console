@@ -284,6 +284,10 @@ function renderTelemetry(v) {
   setVal('t-loss', v.loss_pct === null || v.loss_pct === undefined ? '--' : `${fmt(v.loss_pct, 2)} %`, v.loss_pct > 2 ? 'warnv' : '');
   const landed = (v.landed || '').replace('_', ' ').toLowerCase();
   setVal('t-flight', `${v.flight_no ? `#${v.flight_no}` : 'none yet'}${landed ? ` · ${landed}` : ''}`);
+  const Ld = v.landing || {};
+  $('t-env').textContent = Ld.environment ? Ld.environment : Ld.profile ? `lidar ? · ${Ld.profile}` : '--';
+  $('t-env').title = Ld.environment ? `The live map's lidar says ${Ld.environment}; landing monitor profile: ${Ld.profile || '--'}`
+    : `No answer from the lidar (undecided, or the live map is not running); landing monitor profile: ${Ld.profile || '--'}`;
   $('v-unhealthy').textContent = v.unhealthy && v.unhealthy.length ? `PX4 reports unhealthy: ${v.unhealthy.join(', ')}` : '';
 }
 function drawAttitude(roll, pitch) {

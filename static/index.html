@@ -52,10 +52,10 @@
         <div class="telem-card att"><label>Attitude</label>
           <canvas id="attitude-canvas" width="200" height="200" aria-label="Artificial horizon"></canvas>
           <span id="t-attitude-vals" class="sub">R --° P --° Y --°</span></div>
-        <div class="telem-card"><label title="Estimator (EKF)">EKF</label><span id="t-ekf" class="val small">--</span></div>
         <div class="telem-card"><label title="Last HEARTBEAT from PX4">Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
         <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
-        <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
+        <div class="telem-card"><label title="Estimator (EKF)">EKF</label><span id="t-ekf" class="val small">--</span></div>
+        <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number. Below it: indoor / outdoor from the live map's lidar, and the landing monitor's profile.">Flight</label><span id="t-flight" class="val small">--</span><span id="t-env" class="sub">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt armrow">
