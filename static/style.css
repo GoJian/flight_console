@@ -652,7 +652,7 @@ a.btn { text-decoration: none; }
 .tl .telem-card .val { font-size: 15px; line-height: 1.25; }
 .tl .telem-card .val.small { font-size: 11.5px; }
 .tl .telem-card .sub { font-size: 10px; margin-top: 0; }
-.tl .val.pos { white-space: pre; line-height: 1.3; }
+.tl .sub.pos { white-space: pre; line-height: 1.3; }
 .tl .span2 { grid-column: span 2; }
 .tl .att { grid-row: span 3; display: flex; flex-direction: column; align-items: center; }
 .tl .att label { align-self: flex-start; }

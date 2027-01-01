@@ -253,7 +253,7 @@ function renderTelemetry(v) {
   const fix = v.gps_fix ?? 0, g = $('t-gps');
   g.textContent = v.gps_fix === undefined ? '--' : fix >= 2 ? `${v.sats ?? 0} satellites` : 'NO FIX';
   g.classList.toggle('status-disarmed', v.gps_fix !== undefined && fix < 2);
-  $('t-pos').textContent = v.lat && v.lon && fix >= 2 ? `${v.lat.toFixed(6)}\n${v.lon.toFixed(6)}` : '---';
+  $('t-pos').textContent = v.lat && v.lon && fix >= 2 ? `${v.lat.toFixed(6)}\n${v.lon.toFixed(6)}` : "no position";
   const r = v.roll ?? 0, p = v.pitch ?? 0;
   drawAttitude((r * Math.PI) / 180, (p * Math.PI) / 180);
   $('t-attitude-vals').textContent = `R ${fmt(v.roll, 0)}° P ${fmt(v.pitch, 0)}° Y ${fmt(v.yaw, 0)}°`;

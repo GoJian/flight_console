@@ -49,16 +49,15 @@
         <div class="telem-card"><label>Heading °</label><span id="t-heading" class="val num">--</span></div>
         <div class="telem-card"><label title="PX4's throttle output (VFR_HUD)">Throttle %</label><span id="t-throttle" class="val num">--</span></div>
         <div class="telem-card"><label title="Downward rangefinder: height of the landing gear above the ground (reading minus the offset with the drone standing, fc.range_offset_m). Below: optical flow quality, how much texture the flow camera sees (PX4 ignores flow when it is low)">Height AGL m</label><span id="t-agl" class="val num">--</span><span id="t-flow" class="sub">flow --</span></div>
-        <div class="telem-card"><label>GPS fix</label><span id="t-gps" class="val small">--</span></div>
+        <div class="telem-card"><label title="GPS fix (satellites) and position">GPS</label><span id="t-gps" class="val small">--</span><span id="t-pos" class="sub pos">---</span></div>
         <div class="telem-card att"><label>Attitude</label>
           <canvas id="attitude-canvas" width="200" height="200" aria-label="Artificial horizon"></canvas>
           <span id="t-attitude-vals" class="sub">R --° P --° Y --°</span></div>
-        <div class="telem-card"><label>Position</label><span id="t-pos" class="val small pos">---</span></div>
         <div class="telem-card"><label title="Estimator (EKF)">EKF</label><span id="t-ekf" class="val small">--</span></div>
-        <div class="telem-card"><label>Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
+        <div class="telem-card"><label title="Last HEARTBEAT from PX4">Heartbeat</label><span id="t-hb" class="val num small">--</span></div>
         <div class="telem-card"><label title="MAVLink messages missed from the flight controller (sequence gaps)">FC loss</label><span id="t-loss" class="val num small">--</span></div>
         <div class="telem-card"><label title="Counted from arming; the recorder and the flight report use the same number">Flight</label><span id="t-flight" class="val small">--</span></div>
-        <div class="telem-card"><label title="Can commands reach PX4? fc_router's TX watchdog on TELEM2. 'direct' = no router, the console reads TELEM2 itself (listen-only).">Cmd link</label><span id="t-cmd" class="val small">--</span></div>
+        <div class="telem-card"><label title="Can the console's buttons (Arm, Hold, Return, Land, Start mission) reach PX4? fc_router watches its send path to TELEM2: ok = flowing, stalled = stuck (a press would not arrive), direct = no router, the console only listens.">Cmd link</label><span id="t-cmd" class="val small">--</span></div>
       </div>
       <canvas class="spark" id="spark" aria-label="Altitude and ground speed, last 10 minutes"></canvas>
       <div class="row mt armrow">
