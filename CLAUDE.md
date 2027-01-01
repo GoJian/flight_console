@@ -33,6 +33,6 @@
   the live map's lidar (state.json "environment").
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.
-- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes, test_sitl_start) runs the
+- Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes, test_sitl_start, test_sitl_browser_modes: Hold/Return/Land pressed in headless Chromium) runs the
   console against the server's PX4 SITL through `fc-router sitl-stack` (starts and stops the
   shared simulator session).

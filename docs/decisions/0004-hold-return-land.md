@@ -42,7 +42,10 @@ stopping, returning or landing now.
 same server checks at once; when they pass, holding the button for the same 0.5 s (it fills) sends
 the command with the single-use token. Letting go early sends nothing; a failed check, or PX4's
 answer, shows in the note under the row. Server side unchanged (checks, token, `hold_s`, logging).
-Arm, Disarm, Upload, Start and Continue keep the panel.
+Arm, Disarm, Upload, Start and Continue keep the panel. Tested 2027-01-01 in PX4 SITL with the real page
+in headless Chromium (`tests/test_sitl_browser_modes.py`): a 0.2 s press sent nothing; full presses of
+Hold, Return and Land were each accepted by PX4 (stopped; headed home; landed 13 m from where Land was
+pressed, while returning).
 
 ## Alternatives
 
