@@ -133,3 +133,24 @@ def test_height_above_ground_and_flow_quality(px4):
     assert v.snapshot()["agl"] == 1.5
     v.feed(enc.distance_sensor_encode(0, 0, 4000, 500, 0, 0, M.MAV_SENSOR_ROTATION_NONE, 0), 100.3)
     assert v.snapshot()["agl"] == 1.5                   # a forward-facing sensor is not the height
+
+
+
+def _esc_frame(seq: int, index: int, rpm: list) -> bytes:
+    """A MAVLink 2 ESC_STATUS (291) frame, payload trimmed as PX4 sends it (the CRC is not checked for
+    messages pymavlink does not know)."""
+    import struct
+    payload = struct.pack("<Q4i4f4fB", 123, *rpm, *[16.0] * 4, *[3.0] * 4, index).rstrip(b"\0")
+    return bytes([0xFD, len(payload), 0, 0, seq, 1, 1]) + (291).to_bytes(3, "little") + payload + b"\0\0"
+
+
+def test_propeller_rpm_from_esc_status(px4):
+    """ESC_STATUS (4 ESCs per message, from `index`) -> v['rpm'] for the Throttle card; unused slots dropped."""
+    v = Vehicle()
+    for seq, (rpm, want) in enumerate((([5200, 5310, 0, 0], [5200, 5310]),
+                                       ([5200, 5310, 5150, 5290], [5200, 5310, 5150, 5290]))):
+        (m,) = parse([_esc_frame(seq, 0, rpm)])
+        assert m.get_type() == "UNKNOWN_291"
+        v.feed(m, 1000.0 + seq)
+        assert v.snapshot()["rpm"] == want
+    assert "esc" in v.snapshot()["age"]

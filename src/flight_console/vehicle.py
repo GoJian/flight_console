@@ -2,6 +2,8 @@
 the track since arming and 1 Hz history. Fed by fc_link; read by the web layer."""
 from __future__ import annotations
 
+import struct
+
 import math
 import threading
 import time
@@ -132,6 +134,19 @@ class FlightWatch:
 
 
 # essential fields, sent even at the "critical" link level
+ESC_STATUS_FMT = struct.Struct("<Q4i4f4fB")      # MAVLink ESC_STATUS (291): time_usec, rpm[4], voltage[4], current[4], index
+
+
+def esc_status(frame: bytes) -> tuple:
+    """(index, rpm[4]) from a raw ESC_STATUS frame (MAVLink 2 trims trailing zero bytes of the payload)."""
+    if frame[:1] == b"\xfd":
+        payload = frame[10:10 + frame[1]]
+    else:                                              # MAVLink 1
+        payload = frame[6:6 + frame[1]]
+    f = ESC_STATUS_FMT.unpack(payload.ljust(ESC_STATUS_FMT.size, b"\0")[:ESC_STATUS_FMT.size])
+    return f[13], list(f[1:5])
+
+
 ESSENTIAL = ("mode", "armed", "landed", "alt", "bat_v", "bat_pct", "gs", "hb_age", "link_ok",
              "z_ok", "ekf_ok")
 
@@ -305,6 +320,20 @@ class Vehicle:
             v["flow_q"] = round(100 * m.quality / 255)   # texture the flow camera sees, 0-100 %
             self.t["flow"] = t
             self.landing.flow(m, v.get("range"), t)
+        elif name in ("ESC_STATUS", "UNKNOWN_291"):
+            # propeller (motor) RPM from ESC telemetry (bidirectional DShot or a telemetry wire); 4 ESCs per
+            # message from `index`. PX4 sends it only with ESC telemetry on and the stream enabled on this link.
+            # pymavlink 2.4.50's dialects lack ESC_STATUS (id 291): decode its payload (esc_status below).
+            index, rpms = (m.index, list(m.rpm)) if name == "ESC_STATUS" else esc_status(bytes(m.get_msgbuf()))
+            rpm = v.get("rpm") or []
+            need = index + len(rpms)
+            rpm = (rpm + [None] * need)[:max(len(rpm), need)]
+            for i, r in enumerate(rpms):
+                rpm[index + i] = int(r)
+            while rpm and not rpm[-1]:            # unused ESC slots report 0
+                rpm.pop()
+            v["rpm"] = rpm
+            self.t["esc"] = t
         elif name == "EXTENDED_SYS_STATE":
             v["landed"] = LANDED.get(m.landed_state, str(m.landed_state))
         elif name == "ESTIMATOR_STATUS":

@@ -238,7 +238,10 @@ function renderTelemetry(v) {
   $('t-gspeed').textContent = fmt(v.gs, 1);
   $('t-heading').textContent = fmt(v.hdg ?? v.yaw, 0);
   $('t-throttle').textContent = fmt(v.throttle, 0);
-  $('t-power').textContent = v.bat_v && v.bat_a !== null && v.bat_a !== undefined ? `${fmt(v.bat_v * v.bat_a, 0)} W` : '-- W';
+  const rpm = (v.rpm || []).filter((r) => r !== null && r !== undefined);
+  const rpmOn = rpm.length && (v.age || {}).esc < 2;
+  $('t-rpm').textContent = rpmOn ? `${Math.round(rpm.reduce((a, b) => a + b, 0) / rpm.length)} rpm` : '-- rpm';
+  $('t-rpm').title = rpmOn ? `Each motor: ${rpm.join(' · ')} rpm` : 'No ESC telemetry from PX4 (ESC_STATUS)';
   $('t-vz').textContent = v.climb === undefined || v.climb === null ? 'vert --'
     : `vert ${v.climb > 0.05 ? '+' : ''}${fmt(v.climb, 1)}`;
   const age = v.age || {}, L = v.landing || {};
@@ -262,7 +265,11 @@ function renderTelemetry(v) {
     fill.style.width = `${pct}%`;
     fill.style.background = pct < 20 ? '#f87171' : pct < 50 ? '#fbbf24' : '#34d399';
   } else { $('t-battery').textContent = '--%'; fill.style.width = '0%'; }
-  $('t-battery-time').textContent = v.bat_v ? `${fmt(v.bat_v, 2)} V${v.bat_a !== null && v.bat_a !== undefined ? ` · ${fmt(v.bat_a, 1)} A` : ''}` : 'no data';
+  const amps = v.bat_a !== null && v.bat_a !== undefined;
+  $('t-battery-time').textContent = v.bat_v
+    ? `${fmt(v.bat_v, 1)} V${amps ? ` · ${fmt(v.bat_v * v.bat_a, 0)} W` : ''}` : 'no data';
+  $('t-battery-time').title = v.bat_v ? `${fmt(v.bat_v, 2)} V · ${amps ? `${fmt(v.bat_a, 1)} A · ${fmt(v.bat_v * v.bat_a, 0)} W total`
+    : 'no current reading (PX4 power module current not set up)'}` : '';
   const fix = v.gps_fix ?? 0, g = $('t-gps');
   g.textContent = v.gps_fix === undefined ? '--' : fix >= 2 ? `${v.sats ?? 0} satellites` : 'NO FIX';
   g.classList.toggle('status-disarmed', v.gps_fix !== undefined && fix < 2);
