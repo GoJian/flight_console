@@ -48,7 +48,7 @@
         <div class="telem-card"><label>Vertical m/s</label><span id="t-vz" class="val num">--</span></div>
         <div class="telem-card"><label>Heading °</label><span id="t-heading" class="val num">--</span></div>
         <div class="telem-card"><label title="PX4's throttle output (VFR_HUD)">Throttle %</label><span id="t-throttle" class="val num">--</span></div>
-        <div class="telem-card"><label title="Downward rangefinder: height of the landing gear above the ground (reading minus the offset with the drone standing, fc.range_offset_m). Below: optical flow quality, how much texture the flow camera sees (PX4 ignores flow when it is low)">Height AGL m</label><span id="t-agl" class="val num">--</span><span id="t-flow" class="sub">flow --</span></div>
+        <div class="telem-card"><label id="t-agl-label">Height AGL m</label><span id="t-agl" class="val num">--</span><span id="t-flow" class="sub">flow --</span></div>
         <div class="telem-card"><label title="GPS fix (satellites) and position">GPS</label><span id="t-gps" class="val small">--</span><span id="t-pos" class="sub pos">---</span></div>
         <div class="telem-card att"><label>Attitude</label>
           <canvas id="attitude-canvas" width="200" height="200" aria-label="Artificial horizon"></canvas>

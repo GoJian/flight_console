@@ -690,3 +690,7 @@ a.btn { text-decoration: none; }
 .power-menu { position: absolute; right: 0; top: 110%; z-index: 20; display: flex; gap: 6px; padding: 6px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .power-menu .danger { color: #e5534b; }
+
+/* landing monitor caution on the height card */
+.telem-card.warncard { border-color: #d29922; box-shadow: inset 0 0 0 1px #d29922; }
+.telem-card.warncard .sub { color: #d29922; white-space: normal; }

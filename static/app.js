@@ -239,9 +239,20 @@ function renderTelemetry(v) {
   $('t-heading').textContent = fmt(v.hdg ?? v.yaw, 0);
   $('t-throttle').textContent = fmt(v.throttle, 0);
   $('t-vz').textContent = fmt(v.climb, 1);
-  const age = v.age || {};
+  const age = v.age || {}, L = v.landing || {};
   $('t-agl').textContent = v.agl !== undefined && age.range < 2 ? fmt(v.agl, 2) : '--';
-  $('t-flow').textContent = v.flow_q !== undefined && age.flow < 2 ? `flow ${v.flow_q} %` : 'flow --';
+  const flow = v.flow_q !== undefined && age.flow < 2 ? `flow ${v.flow_q} %` : 'flow --';
+  const spd = L.speed !== undefined && L.speed !== null ? `${fmt(L.speed, 2)} m/s · ` : '';
+  const caution = L.state === 'CAUTION';
+  $('t-flow').textContent = caution ? L.reasons[0] : L.active && L.descent !== null && L.descent !== undefined
+    ? `↓${fmt(Math.max(0, L.descent), 2)} · ${spd}${flow}` : `${spd}${flow}`;
+  $('t-agl-label').textContent = L.active ? `Landing ${L.state === 'CAUTION' ? '⚠' : 'OK'}` : 'Height AGL m';
+  const card = $('t-agl').closest('.telem-card');
+  card.classList.toggle('warncard', caution);
+  card.title = `Landing monitor, ${L.profile || 'indoor'} profile${L.environment ? ` (lidar: ${L.environment})` : ''}. `
+    + 'Height of the landing gear (rangefinder minus its standing reading), flow ground speed, flow quality (texture). '
+    + 'Below the profile height: descent rate, drift, texture, surface. Advisory: nothing is sent to PX4.'
+    + (L.reasons && L.reasons.length ? `\n${L.reasons.join('\n')}` : '');
   const fill = $('t-battery-fill');
   if (v.bat_pct !== null && v.bat_pct !== undefined) {
     const pct = Math.max(0, Math.min(100, v.bat_pct));

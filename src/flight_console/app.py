@@ -24,6 +24,7 @@ from .fc_link import FcLink
 from .guard import Guard
 from .guard_rules import GuardRules, RulesConflict, RulesLocked
 from .link import LinkState
+from .landing import LandingMonitor
 from .live_map import LiveMap
 from .missions import GEN_PARAMS, PATHS, Missions
 from .power import Power
@@ -46,7 +47,11 @@ class Console:
         self.cfg = cfg
         self.started = time.time()
         self.events = EventLog(cfg.state_dir / "events.jsonl")
-        self.vehicle = Vehicle(self.events, range_offset_m=float(cfg["fc"].get("range_offset_m", 0.0)))
+        self.landing = LandingMonitor(cfg["landing"].get("profile", "auto"), cfg["landing"].get("profiles"),
+                                      environment=lambda: self._environment())
+        self.vehicle = Vehicle(self.events, range_offset_m=float(cfg["fc"].get("range_offset_m", 0.0)),
+                               landing=self.landing)
+        self._env = (0.0, None)
         fc = cfg["fc"]
         targets = [("127.0.0.1", int(p)) for p in fc["forward"].values()]
         for hp in fc.get("extra_forward") or []:
@@ -119,6 +124,15 @@ class Console:
             self.progress.set_plan(key, m["waypoints"] if m else [], self.missions.to_plan(mid) if m else None)
         self._prog = (now, self.progress.update(self.vehicle.v, now))
         return self._prog[1]
+
+    def _environment(self):
+        """indoor / outdoor from the live map's lidar (state.json), checked at most every 2 s."""
+        t, env = self._env
+        if time.time() - t > 2.0:
+            st = self.live_map.status() if getattr(self, "live_map", None) else None
+            env = (st or {}).get("environment")
+            self._env = (time.time(), env)
+        return env
 
     def status(self) -> dict:
         st = self.missions.staged()

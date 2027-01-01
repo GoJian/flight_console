@@ -61,6 +61,10 @@ DEFAULTS: dict = {
         "serial": "",                    # the front RealSense's serial ("" = any; name it when two are connected)
         "ros_setup": ["/opt/ros/jazzy/setup.bash", "~/ros2_ws/install/setup.bash"],
     },
+    "landing": {
+        "profile": "auto",          # indoor | outdoor | auto (the live map's lidar says which; else indoor)
+        "profiles": {},             # overrides, e.g. {"indoor": {"drift": [0.5, 0.15]}} (landing.py PROFILES)
+    },
     "live_map": {
         "run_dir": "/run/live-map",  # live-map.service's files (live_map ADR 0002); read only
         "unit": "live-map.service",  # Reset map restarts it (polkit rule from install_service.sh)

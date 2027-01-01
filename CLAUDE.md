@@ -26,6 +26,11 @@
 - Restart / Power off the drone computer (header, owner request 2026-12-31): `systemctl reboot|poweroff`,
   refused while recording or armed, allowed by a polkit rule naming only logind's reboot and power-off
   actions (install_service.sh). Never widen it (no inhibitor override, no other action).
+- Landing monitor (landing.py, owner request 2027-01-01): downward rangefinder + optical flow watch the
+  approach (descent rate, drift, texture, surface, lost sensors) and summarise each touchdown.
+  Advisory only: events and the height card; acting on it (hold, abort) is a command path and needs a
+  decision record, SITL tests and sign-off first. Profiles indoor (default) / outdoor; "auto" follows
+  the live map's lidar (state.json "environment").
 - The browser must never be needed for the drone to keep working: recording, guarding and AeroSLAM
   jobs are owned by the server. Keep the page small, no CDN, and telemetry ahead of video.
 - Tests: `.venv/bin/python -m pytest -m "not hardware"`; `-m sitl -s` (test_sitl_arm, test_sitl_upload, test_sitl_modes, test_sitl_start) runs the

@@ -101,6 +101,7 @@ class LiveMap:
         prod = mp.get("product") or {}
         return {
             "ok": st.get("ok"), "problems": st.get("problems", []),
+            "environment": (st.get("environment") or {}).get("class"),
             "tracking": v.get("state"), "vo_hz": v.get("hz"), "pose": mp.get("pose") or v.get("pose"),
             "map_hz": (st.get("map") or {}).get("hz"),
             "sensors": st.get("sensors") or {}, "thermal": st.get("thermal"),

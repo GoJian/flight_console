@@ -9,6 +9,8 @@ from collections import Counter, deque
 
 from pymavlink import mavutil
 
+from .landing import LandingMonitor
+
 M = mavutil.mavlink
 LANDED = {0: "UNDEFINED", 1: "ON_GROUND", 2: "IN_AIR", 3: "TAKEOFF", 4: "LANDING"}
 SEVERITY = {0: "critical", 1: "critical", 2: "critical", 3: "error", 4: "warning", 5: "notice",
@@ -135,8 +137,11 @@ ESSENTIAL = ("mode", "armed", "landed", "alt", "bat_v", "bat_pct", "gs", "hb_age
 
 
 class Vehicle:
-    def __init__(self, events=None, history_s: int = 3600, track_hz: float = 5.0, range_offset_m: float = 0.0):
+    def __init__(self, events=None, history_s: int = 3600, track_hz: float = 5.0, range_offset_m: float = 0.0,
+                 landing: LandingMonitor | None = None):
         self._lock = threading.Lock()
+        self.landing = landing or LandingMonitor()
+        self._land_eval = 0.0
         self.range_offset_m = range_offset_m   # downward rangefinder reading with the landing gear on the ground
         self.events = events
         self.v: dict = {"armed": False, "mode": None, "landed": None}
@@ -175,6 +180,10 @@ class Vehicle:
             else:
                 self.watch.update(name, self.v, t, m)
             said, self.watch.out = self.watch.out, []
+            self.landing.state(bool(self.v.get("armed")), self.v.get("landed"))
+            if ("landed", "notice") in said:
+                self.landing.touchdown()
+            said += self.landing.out; self.landing.out = []
             if t - self._hist_last >= 1.0:
                 self._hist_last = t
                 v = self.v
@@ -200,6 +209,10 @@ class Vehicle:
         with self._lock:
             self.watch.tick(self.t.get("hb"), t)
             said, self.watch.out = self.watch.out, []
+            if t - self._land_eval >= 0.2:
+                self._land_eval = t
+                self.landing.evaluate(self.v.get("agl"), self.v.get("flow_q"), t)
+                said += self.landing.out; self.landing.out = []
         self._say(said)
 
     def _notify(self, armed: bool) -> None:
@@ -287,9 +300,11 @@ class Vehicle:
                 # height of the landing gear above the ground: 0 when standing (small negatives are noise)
                 v["agl"] = round(max(0.0, v["range"] - self.range_offset_m), 2)
                 self.t["range"] = t
+                self.landing.range(v["range"] - self.range_offset_m, t)
         elif name == "OPTICAL_FLOW_RAD":
             v["flow_q"] = round(100 * m.quality / 255)   # texture the flow camera sees, 0-100 %
             self.t["flow"] = t
+            self.landing.flow(m, v.get("range"), t)
         elif name == "EXTENDED_SYS_STATE":
             v["landed"] = LANDED.get(m.landed_state, str(m.landed_state))
         elif name == "ESTIMATOR_STATUS":
@@ -334,6 +349,7 @@ class Vehicle:
             v["flight_no"] = self.flight_no
             v["armed_for"] = round(now - self.armed_since, 1) if self.armed_since else None
             v["age"] = {k: round(now - x, 1) for k, x in self.t.items()}
+            v["landing"] = dict(self.landing.last)
         if essential_only:
             return {k: v.get(k) for k in ESSENTIAL}
         return v
