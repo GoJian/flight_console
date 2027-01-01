@@ -983,7 +983,8 @@ function renderCmd() {
   else if (st.controller && !mine) note = `${st.controller.who} has control; this page is view-only.`;
   else if (!mine) note = 'Take control to arm or disarm.';
   else note = st.last ? `Last: ${st.last.text || st.last.error || ''}` : 'You have control. RC kill switch stays the emergency stop.';
-  $('cmd-note').textContent = note; $('cmd-note').title = note;
+  if (CMD.msg && performance.now() - CMD.msg.t < 10000) return;   // a Hold / Return / Land result stays a while
+  $('cmd-note').textContent = note; $('cmd-note').title = note; $('cmd-note').className = 'note m0';
 }
 async function pollCmd() {
   try { CMD.st = await ctl('command/status', null, 'GET'); } catch { CMD.st = null; }
@@ -1017,7 +1018,59 @@ const CMD_VERB = { arm: 'arm', disarm: 'disarm', upload: 'upload', hold: 'hold',
   start: 'start', continue: 'continue' };
 $('btn-continue').onclick = () => openCmd('continue');
 $('cmd-pilot').onchange = () => { if (CMD.op === 'start') openCmd('start', true); };   // the tick is part of the checks
-document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => openCmd(b.dataset.mode); });
+// Hold / Return / Land (ADR 0004): no panel. Pressing the button runs the server's checks at once; when they
+// pass, holding it for hold_s (0.5 s, filling the button) sends the command with that single-use token.
+// Letting go earlier sends nothing. A failed check or PX4's answer shows in the note under the row.
+function modeNote(text, cls = '') {
+  CMD.msg = { t: performance.now() };
+  $('cmd-note').textContent = text; $('cmd-note').title = text; $('cmd-note').className = `note m0 ${cls}`;
+}
+const PH = { btn: null, raf: null, gen: 0 };
+function pressStop() {
+  if (!PH.btn) return;
+  cancelAnimationFrame(PH.raf); PH.btn.style.setProperty('--f', '0%'); PH.btn = null; PH.gen += 1;
+}
+async function pressStart(ev, b) {
+  if (b.disabled || PH.btn) return;
+  ev.preventDefault();
+  closeCmd();                                     // one command at a time: an open Arm / mission panel closes
+  const op = b.dataset.mode, gen = ++PH.gen;
+  PH.btn = b;
+  modeNote(`Checking ${op} …`);
+  let p;
+  try { p = await ctl(`command/${op}/prepare`, {}); } catch (e) { if (gen === PH.gen) { modeNote(e.message, 'bad'); pressStop(); } return; }
+  if (gen !== PH.gen) return;                     // let go while checking: nothing is sent
+  if (!p.ok) {
+    const bad = (p.checks || []).filter((c) => c.state === 'fail').map((c) => `${c.name}: ${c.text}`);
+    modeNote(`${CMD_TITLE[op]}: not possible now. ${bad.join('; ')}`, 'bad'); pressStop(); return;
+  }
+  modeNote(`Keep holding to ${op} …`);
+  const t0 = performance.now(), ms = p.hold_s * 1000;
+  const step = () => {
+    if (gen !== PH.gen) return;
+    const f = Math.min(1, (performance.now() - t0) / ms);
+    b.style.setProperty('--f', `${f * 100}%`);
+    if (f < 1) { PH.raf = requestAnimationFrame(step); return; }
+    pressStop();
+    pressSend(op, p);
+  };
+  PH.raf = requestAnimationFrame(step);
+}
+async function pressSend(op, p) {
+  modeNote(`Sending ${op} … (waiting for PX4)`);
+  try {
+    const r = await ctl(`command/${op}/send`, { token: p.token }, 'POST', 20000);
+    modeNote(r.ok ? r.text : (r.error || r.text || 'not done'), r.ok ? 'good' : 'bad');
+  } catch (e) { modeNote(e.message, 'bad'); }
+  await pollCmd();
+}
+document.querySelectorAll('[data-mode]').forEach((b) => {
+  b.addEventListener('pointerdown', (ev) => pressStart(ev, b));
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => b.addEventListener(e, () => { if (PH.btn === b) { pressStop(); modeNote('Let go early: nothing sent.'); } }));
+  b.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) pressStart(e, b); });
+  b.addEventListener('keyup', (e) => { if ((e.key === ' ' || e.key === 'Enter') && PH.btn === b) { pressStop(); modeNote('Let go early: nothing sent.'); } });
+  b.addEventListener('click', (e) => e.preventDefault());
+});
 $('btn-arm').onclick = () => openCmd(cmdOp());
 async function openCmd(op, keepTick = false) {
   closeCmd();

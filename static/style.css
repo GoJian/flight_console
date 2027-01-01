@@ -661,7 +661,12 @@ a.btn { text-decoration: none; }
 .tl .att label { align-self: flex-start; }
 .tl #attitude-canvas { width: 86px; height: 86px; margin: 2px auto; }
 .tl .battery-bar { height: 4px; margin: 2px 0; }
-.armrow { gap: 6px; flex-wrap: nowrap; } .armrow .note { font-size: 11px; white-space: nowrap; }
+.armrow { gap: 6px; flex-wrap: wrap; } .armrow .note { font-size: 11px; flex: 1 0 100%; overflow-wrap: anywhere; }
+.armrow .note.bad { color: var(--red); } .armrow .note.good { color: var(--green); }
+/* Hold / Return / Land: press and hold on the button itself (ADR 0004's 0.5 s hold); the fill shows it */
+.btn.presshold { background-image: linear-gradient(90deg, rgba(88, 166, 255, .45) var(--f, 0%), transparent var(--f, 0%));
+  touch-action: none; user-select: none; -webkit-user-select: none; }
+.btn.warnbtn.presshold { background-image: linear-gradient(90deg, rgba(210, 153, 34, .55) var(--f, 0%), transparent var(--f, 0%)); }
 
 /* arm / disarm through fc-command (ADR 0002) */
 .spacer { flex: 1; }

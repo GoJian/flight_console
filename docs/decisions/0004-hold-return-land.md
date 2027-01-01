@@ -38,6 +38,12 @@ stopping, returning or landing now.
    during take-off). PX4's answer and the mode it reports are shown.
 5. **Logged** like every command: who, PX4's answer, the mode before and after.
 
+**UI change (owner, 2027-01-01):** no panel for these three. Pressing Hold, Return or Land runs the
+same server checks at once; when they pass, holding the button for the same 0.5 s (it fills) sends
+the command with the single-use token. Letting go early sends nothing; a failed check, or PX4's
+answer, shows in the note under the row. Server side unchanged (checks, token, `hold_s`, logging).
+Arm, Disarm, Upload, Start and Continue keep the panel.
+
 ## Alternatives
 
 - **No confirmation at all for Hold.** Considered: Hold is the safest of the three. Kept the short
