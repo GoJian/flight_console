@@ -239,6 +239,9 @@ function renderTelemetry(v) {
   $('t-heading').textContent = fmt(v.hdg ?? v.yaw, 0);
   $('t-throttle').textContent = fmt(v.throttle, 0);
   $('t-vz').textContent = fmt(v.climb, 1);
+  const age = v.age || {};
+  $('t-agl').textContent = v.agl !== undefined && age.range < 2 ? fmt(v.agl, 2) : '--';
+  $('t-flow').textContent = v.flow_q !== undefined && age.flow < 2 ? `flow ${v.flow_q} %` : 'flow --';
   const fill = $('t-battery-fill');
   if (v.bat_pct !== null && v.bat_pct !== undefined) {
     const pct = Math.max(0, Math.min(100, v.bat_pct));

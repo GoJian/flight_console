@@ -46,7 +46,7 @@ class Console:
         self.cfg = cfg
         self.started = time.time()
         self.events = EventLog(cfg.state_dir / "events.jsonl")
-        self.vehicle = Vehicle(self.events)
+        self.vehicle = Vehicle(self.events, range_offset_m=float(cfg["fc"].get("range_offset_m", 0.0)))
         fc = cfg["fc"]
         targets = [("127.0.0.1", int(p)) for p in fc["forward"].values()]
         for hp in fc.get("extra_forward") or []:

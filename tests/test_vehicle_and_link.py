@@ -115,3 +115,21 @@ def test_unanswered_pings_count_as_slow(monkeypatch):
     ls.next_ping()                                   # the first was never answered
     assert ls.rtt_ms >= 3000 and ls.lost_pings == 1
     assert ls.update() == "critical"
+
+
+def test_height_above_ground_and_flow_quality(px4):
+    from pymavlink.dialects.v20 import common as M
+    v = Vehicle(range_offset_m=0.23)
+    enc = M.MAVLink(None, srcSystem=1, srcComponent=1)
+    def down(cm):
+        return enc.distance_sensor_encode(0, 0, 34364, cm, 0, 0, M.MAV_SENSOR_ROTATION_PITCH_270, 0)
+    v.feed(down(23), 100.0)
+    v.feed(enc.optical_flow_rad_encode(0, 0, 15872, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 118, 0, 0.237), 100.0)
+    s = v.snapshot()
+    assert s["range"] == 0.23 and s["agl"] == 0.0 and s["flow_q"] == 46
+    v.feed(down(21), 100.1)                             # noise below the standing reading: 0, not negative
+    assert v.snapshot()["agl"] == 0.0
+    v.feed(down(173), 100.2)
+    assert v.snapshot()["agl"] == 1.5
+    v.feed(enc.distance_sensor_encode(0, 0, 4000, 500, 0, 0, M.MAV_SENSOR_ROTATION_NONE, 0), 100.3)
+    assert v.snapshot()["agl"] == 1.5                   # a forward-facing sensor is not the height

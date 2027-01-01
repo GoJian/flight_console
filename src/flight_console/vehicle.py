@@ -135,8 +135,9 @@ ESSENTIAL = ("mode", "armed", "landed", "alt", "bat_v", "bat_pct", "gs", "hb_age
 
 
 class Vehicle:
-    def __init__(self, events=None, history_s: int = 3600, track_hz: float = 5.0):
+    def __init__(self, events=None, history_s: int = 3600, track_hz: float = 5.0, range_offset_m: float = 0.0):
         self._lock = threading.Lock()
+        self.range_offset_m = range_offset_m   # downward rangefinder reading with the landing gear on the ground
         self.events = events
         self.v: dict = {"armed": False, "mode": None, "landed": None}
         self.t: dict = {}                      # field group -> last update (host time)
@@ -283,7 +284,12 @@ class Vehicle:
         elif name == "DISTANCE_SENSOR":
             if m.orientation == M.MAV_SENSOR_ROTATION_PITCH_270:
                 v["range"] = round(m.current_distance / 100, 2)
+                # height of the landing gear above the ground: 0 when standing (small negatives are noise)
+                v["agl"] = round(max(0.0, v["range"] - self.range_offset_m), 2)
                 self.t["range"] = t
+        elif name == "OPTICAL_FLOW_RAD":
+            v["flow_q"] = round(100 * m.quality / 255)   # texture the flow camera sees, 0-100 %
+            self.t["flow"] = t
         elif name == "EXTENDED_SYS_STATE":
             v["landed"] = LANDED.get(m.landed_state, str(m.landed_state))
         elif name == "ESTIMATOR_STATUS":

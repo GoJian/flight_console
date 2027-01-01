@@ -26,6 +26,7 @@ DEFAULTS: dict = {
         "baud": 921600,
         "forward": {"recorder": 14560, "vsa_guard": 14551},
         "extra_forward": [],        # ["host:port", ...] one-way copies, e.g. a listening GCS
+        "range_offset_m": 0.23,     # downward rangefinder reading with the landing gear on the ground (2027-01-01)
     },
     # arm/disarm through fc-command (ADR 0002; workspace record 0001 stage C1). Off by default:
     # enabling it on the vehicle is the C1 bench gate and sign-off.
